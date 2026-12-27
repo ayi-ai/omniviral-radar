@@ -1,0 +1,83 @@
+{
+  "topic": "Claude Code",
+  "mode": "viral",
+  "generated_at": "2026-12-27 15:15 UTC",
+  "billing_audit": {
+    "mode_label": "ZERO-COST HARD LOCK ($0.00)",
+    "balance_before": "$5.00 USD",
+    "balance_after": "$5.00 USD",
+    "total_cost_usd": "$0.0000",
+    "total_calls": 10,
+    "free_platforms": ["Reddit", "TikTok", "YouTube"]
+  },
+  "viral_hooks": [
+    {
+      "platform": "TikTok",
+      "title": "How to make viral 3D videos with Claude Code (@whatif.sim)",
+      "author": "@whatif.sim",
+      "views": 2235748,
+      "likes": 165197,
+      "duration_sec": 63,
+      "url": "https://www.tiktok.com/@whatif.sim/video/7701790220236131597",
+      "opening_transcript": "Uh, Claude, my last video got 6 views. 6. This one got 2.6 million. Wait, you made that? That one and 55 more. Almost 35 million views. Okay, nobody ever shows how. Show me step one...",
+      "hook_mechanism": "0–5秒极端数字悬殊对比（6 播放 vs 260 万播放）+ 对话体逼问第一步",
+      "run_id": "01MAW124GE3B19S6X6Q7Q5PDXD"
+    },
+    {
+      "platform": "YouTube",
+      "title": "CLAUDE CODE ADVANCED FULL COURSE (3 HOURS)",
+      "author": "Nick Saraev",
+      "views": 650509,
+      "likes": 18400,
+      "duration_sec": 10800,
+      "url": "https://www.youtube.com/watch?v=UPtmKh1vMN8",
+      "opening_transcript": "Hey, this is the definitive Claude Code course for advanced users. I use Claude Code and AI agents in my own business everyday to generate over $4 million a year in profit... Assuming you're still here, no fluff, here's what we're going to cover: CLAUDE.md optimization, agent harnesses, and agent teams.",
+      "hook_mechanism": "3小时重度长课秒抽逐字稿：真金白银战绩立威 + 零废话亮出三层硬核目录（CLAUDE.md / Harness / 多Agent并发）",
+      "run_id": "01MAW10QZ1R5CGMPEP97MFJVKT"
+    }
+  ],
+  "pain_points": [
+    {
+      "subreddit": "r/ClaudeAI",
+      "title": "I went through 8 weeks of my Claude Code logs. 97.6% of the tokens were Claude re-reading the chat. 0.36% were it writing.",
+      "excerpt": "There are days when I'm just sitting there waiting for Claude to reply. It used to be so fast, now it gets slow. 97.6% of token consumption went into re-reading conversation history instead of writing code.",
+      "score": 236,
+      "comments": 75,
+      "url": "https://www.reddit.com/r/ClaudeAI/comments/1yla5gi/",
+      "run_id": "01MAW1567W6QG6WDR3KC24GPM9"
+    },
+    {
+      "subreddit": "r/ClaudeAI",
+      "title": "Claude is helping me build a game. Sharing my workflow.",
+      "excerpt": "Building a turn-based tactical game with Blender + custom engine: 1) Give strict art direction mood; 2) Iterate Blender output before importing; 3) Match Cycles lighting in realtime shaders.",
+      "score": 5152,
+      "comments": 614,
+      "url": "https://www.reddit.com/r/ClaudeAI/comments/1ydhog9/claude_is_helping_me_build_a_game_sharing_my/",
+      "run_id": "01MAW12ZXBG293SNF0D9JBCKBN"
+    },
+    {
+      "subreddit": "r/mcp",
+      "title": "How do you stop Claude Code from burning 30k tokens on MCP tool definitions?",
+      "excerpt": "Connected 6 MCP servers to Claude Code last week and watched ~30k tokens vanish before my first prompt even ran. Worse, Claude started picking the wrong tools.",
+      "score": 24,
+      "comments": 37,
+      "url": "https://www.reddit.com/r/mcp/comments/1ycocwk/",
+      "run_id": "01MAW1567W6QG6WDR3KC24GPM9"
+    }
+  ],
+  "drafts": {
+    "x_post": "很多人用 Claude Code 越跑越慢、额度烧得飞快，一直以为是模型变笨了。\n\n刚扒完 Reddit 老哥对 8 周日志的硬核解剖：高达 97.6% 的 Token 全花在反复重读旧聊天记录，真正花在写代码上的只有 0.36%，接 6 个 MCP 还没开口就先蒸发 3 万 Token。\n\n结合海外 65 万播 3 小时进阶大课的逐字稿，立省 80% 额度的 3 条硬纪律：\n→ 单任务完结立刻开新会话，别拿一个长窗口聊三天\n→ 只挂当前目录必用的 MCP，按需懒加载工具定义\n→ 把高频踩坑写进薄索引 CLAUDE.md，让 Agent 先定验收标准再动代码",
+    "xiaohongshu": "【封面大字】扒完 8 周运行日志才发现：97.6% 的 Claude 额度都被你这样白烧了！\n\n【首屏正文】难怪你的 AI 越聊越卡！海外开发者统计了整整 8 周日志：真正写代码只占 0.36%，剩下 97.6% 全在重复读废话历史，乱挂 6 个 MCP 开局先扣 3 万 Token。照这 3 步改配置，速度直接拉满：",
+    "douyin_3s": "【0-3秒口播钩子】上一条视频只有 6 个播放，换了这套 Claude Code 3D 代码流直接爆了 223 万！我让 AI 免费啃完原片逐字稿和 3 小时英文大课，把最核心的零废片流程拆成了三步。"
+  },
+  "runs_ledger": [
+    {"endpoint": "sft /free/youtube/search", "runId": "01MAW107YZ7B8EAZAP537HKFB1", "cost": "$0.0000"},
+    {"endpoint": "sft /free/youtube/transcript", "runId": "01MAW10QZ1R5CGMPEP97MFJVKT", "cost": "$0.0000"},
+    {"endpoint": "sft /free/youtube/comments", "runId": "01MAW117S5ATSQEHG3EWN70P60", "cost": "$0.0000"},
+    {"endpoint": "sft /free/tiktok/search", "runId": "01MAW11MG26NE4E37HB9A9QKGD", "cost": "$0.0000"},
+    {"endpoint": "sft /free/tiktok/transcript", "runId": "01MAW124GE3B19S6X6Q7Q5PDXD", "cost": "$0.0000"},
+    {"endpoint": "sft /free/tiktok/comments", "runId": "01MAW12KG84NJNFFDXM9KQ4M01", "cost": "$0.0000"},
+    {"endpoint": "sft /free/reddit/search", "runId": "01MAW12ZXBG293SNF0D9JBCKBN", "cost": "$0.0000"},
+    {"endpoint": "sft /free/reddit/search", "runId": "01MAW1567W6QG6WDR3KC24GPM9", "cost": "$0.0000"}
+  ]
+}
