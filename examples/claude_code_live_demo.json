@@ -28,8 +28,8 @@
       "title": "CLAUDE CODE ADVANCED FULL COURSE (3 HOURS)",
       "author": "Nick Saraev",
       "views": 650509,
-      "likes": 18400,
-      "duration_sec": 10800,
+      "likes": 9732,
+      "duration_sec": 11903,
       "url": "https://www.youtube.com/watch?v=UPtmKh1vMN8",
       "opening_transcript": "Hey, this is the definitive Claude Code course for advanced users. I use Claude Code and AI agents in my own business everyday to generate over $4 million a year in profit... Assuming you're still here, no fluff, here's what we're going to cover: CLAUDE.md optimization, agent harnesses, and agent teams.",
       "hook_mechanism": "3小时重度长课秒抽逐字稿：真金白银战绩立威 + 零废话亮出三层硬核目录（CLAUDE.md / Harness / 多Agent并发）",
@@ -78,6 +78,8 @@
     {"endpoint": "sft /free/tiktok/transcript", "runId": "01MAW124GE3B19S6X6Q7Q5PDXD", "cost": "$0.0000"},
     {"endpoint": "sft /free/tiktok/comments", "runId": "01MAW12KG84NJNFFDXM9KQ4M01", "cost": "$0.0000"},
     {"endpoint": "sft /free/reddit/search", "runId": "01MAW12ZXBG293SNF0D9JBCKBN", "cost": "$0.0000"},
-    {"endpoint": "sft /free/reddit/search", "runId": "01MAW1567W6QG6WDR3KC24GPM9", "cost": "$0.0000"}
+    {"endpoint": "sft /free/reddit/comments", "runId": "01MAW135R143MW0ZWP013BBANW", "cost": "$0.0000"},
+    {"endpoint": "sft /free/reddit/search", "runId": "01MAW1567W6QG6WDR3KC24GPM9", "cost": "$0.0000"},
+    {"endpoint": "sft /free/reddit/search", "runId": "01MAW0D3ZVSXVG59G2KCEG112F", "cost": "$0.0000"}
   ]
 }

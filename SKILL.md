@@ -32,13 +32,13 @@ NO_COLOR=1 monid whoami
 
 ## Module 1 · `$0.00` 物理白名单防扣费硬锁（Zero-Cost Hard Lock）
 
-**默认模式下，严禁调用以下 13 个 `sft` `$0/call` 以外的任何接口（物理杜绝扣费焦虑）：**
+**默认模式下，严禁调用以下 17 个 `sft` `$0/call` 以外的任何接口（物理杜绝扣费焦虑）：**
 
 | 平台 | 允许调用的 `$0.00` 免费 Endpoint（Provider 固定 `-p sft`，参数均传 `-i '<JSON>'`） | 核心用途 |
 | :--- | :--- | :--- |
-| **YouTube** | `/free/youtube/search` · `/free/youtube/video` · `/free/youtube/transcript` · `/free/youtube/comments` | 搜高播长/短视频、**秒抽完整口播逐字稿**、抓观众高赞追问 |
+| **YouTube** | `/free/youtube/search` · `/free/youtube/video` · `/free/youtube/transcript` · `/free/youtube/comments` · `/free/youtube/channel` · `/free/youtube/channel-videos` | 搜高播长/短视频、频道列表、**秒抽完整口播逐字稿**、抓观众高赞追问 |
 | **TikTok** | `/free/tiktok/search` · `/free/tiktok/profile` · `/free/tiktok/videos` · `/free/tiktok/video` · `/free/tiktok/transcript` · `/free/tiktok/comments` | 搜 `most-liked` 爆款短视频、**抽带毫秒时间戳的前 3 秒原声钩子**、抓评论区反馈 |
-| **Reddit** | `/free/reddit/search` · `/free/reddit/post` · `/free/reddit/comments` | 搜 `top` / `comments` 真实社区吐槽、求助帖与硬核实测避坑 |
+| **Reddit** | `/free/reddit/search` · `/free/reddit/subreddit-posts` · `/free/reddit/post` · `/free/reddit/comments` · `/free/reddit/user` | 搜 `top` / `comments` 真实社区吐槽、子版块热帖与硬核实测避坑 |
 
 > **合规与事实边界**：免费 `$0.00` 社媒接口**仅限 Reddit、TikTok、YouTube**。向用户汇报时绝不可声称 X/Twitter 或国内社媒平台免费；若遇删帖或无效链接返回 `404`，平台计费仍为 `$0.00`，自动跳至下一条候选即可。
 

@@ -346,8 +346,8 @@ def render_editorial_html(data: dict) -> str:
     --bg-stage: #FDFCF8;
     --bg-subtle: #EFECE3;
     --ink-primary: #151514;
-    --ink-secondary: #57544D;
-    --ink-muted: #78746B;
+    --ink-secondary: #4E4B44;
+    --ink-muted: #5E5A52;
     --accent-cobalt: #0016D7;
     --accent-crimson: #B8372B;
     --line-hair: rgba(21, 21, 20, 0.075);

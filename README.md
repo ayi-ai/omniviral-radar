@@ -17,7 +17,7 @@
 
 2026-12-27 实测扫盘 `Claude Code` 赛道（跑前余额 **`$5.00 USD`** → 跑后余额 **`$5.00 USD`**，净花费 **`$0.0000`**）：
 - **TikTok `2,235,748` 播放爆款秒抽逐字稿**：精准扒出 `@whatif.sim` 前 5 秒极端反差开口钩子（*“Uh, Claude, my last video got 6 views. 6. This one got 2.6 million...”*）；
-- **YouTube `650,509` 播放、`3 小时`全英文大课 7.4 秒吞完**：免下载音频免跑 Whisper，直接抽回完整课程逐字稿与高赞评论；
+- **YouTube `650,509` 播放、`3 小时 18 分`全英文大课 8.4 秒吞完**：免下载音频免跑 Whisper，直接抽回完整课程逐字稿与高赞评论；
 - **Reddit 硬核痛点数据直出**：抓出开发者分析 8 周日志的真实暴击帖——**`97.6%` 的 Token 全花在重读聊天历史，仅 `0.36%` 在写代码**，以及乱挂 6 个 MCP 开局白烧 `30k` Token。
 
 ![OmniViral Radar 本地高定 HTML 情报看板实拍](assets/dashboard_preview.png)
@@ -67,8 +67,8 @@ python3 scripts/omniviral_cli.py sweep --topic "Claude Code" --mode viral --out 
 
 | 档位 | 覆盖平台与能力 | 费用与额度边界 | 防扣费保护机制 |
 | :--- | :--- | :--- | :--- |
-| **默认 `$0.00` 免费档**<br>(`Zero-Cost Hard Lock`) | **Reddit · TikTok · YouTube**<br>搜索、帖子、评论、**视频口播逐字稿 (`transcript`)** | **`$0.00 / 次`**<br>工作区共享 `50次/小时 · 200次/天` | Python 与 Skill 双重白名单硬锁，物理拦截一切非 `$0` 接口 |
-| **可选 `--pro` 全网档**<br>*(同 Key 5,200+ 接口按次付费)* | **X** 高级搜索 · **抖音**低粉爆款榜与逐字稿 · **小红书**高赞笔记 · **B站 / 公众号** | `$0.0004 ~ $0.008 / 次`<br>*(无月租订阅，按次几厘钱)* | 默认关闭；开启后强制先 `monid inspect` 报价，本人确认才执行 |
+| **默认 `$0.00` 免费档**<br>(`Zero-Cost Hard Lock`) | **Reddit · TikTok · YouTube**<br>搜索、帖子、评论、**视频口播逐字稿 (`transcript`)** | **`$0.00 / 次`**<br>工作区共享 `50次/小时 · 200次/天` | Python 与 Skill 双重 17 接口白名单硬锁，物理拦截一切非 `$0` 接口 |
+| **可选 `--pro` 全网档**<br>*(同 Key [monid.ai](https://monid.ai) / [monid.ai/tools](https://monid.ai/tools) 5,200+ 接口按次付费)* | **X** 高级搜索 · **抖音**低粉爆款榜与逐字稿 · **小红书**高赞笔记 · **B站 / 公众号** | `$0.0004 ~ $0.008 / 次`<br>*(无月租订阅，按次几厘钱)* | 默认关闭；开启后强制先 `monid inspect` 报价，本人确认才执行 |
 
 > **诚实边界说明**：免费 `$0.00` 额度仅限 **Reddit、TikTok、YouTube** 公开内容（私密或已删帖返回 `404` 同样不计费）。日常个人选题拆解 `200次/天` 绰绰有余。
 
