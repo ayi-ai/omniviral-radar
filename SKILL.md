@@ -26,7 +26,7 @@ NO_COLOR=1 monid whoami
 ```
 
 - 若提示未安装 `monid`：先引导用户运行官方接入指令 `set up https://monid.ai/SKILL.md`（或 `npm install -g @monid-ai/cli@latest`）。
-- 若提示 `No active API key`：引导用户前往 **https://freeapi.so**（或 `https://app.monid.ai/access/api-keys`）免费获取 Key（无需订阅绑卡），运行 `monid keys add -l main` 粘贴激活。
+- 若提示 `No active API key`：引导用户前往 **https://monid.ai?fpr=yi-c1be53** 免费注册并获取 API Key（免月租订阅），运行 `monid keys add -l main` 粘贴激活。
 
 ---
 

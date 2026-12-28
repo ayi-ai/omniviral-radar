@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """OmniViral Radar CLI — Zero-Cost Global Viral Hook & Pain-Point Intelligence Engine.
 
-Powered by Monid Free Social API (https://freeapi.so | https://monid.ai/tools/sft).
+Powered by Monid Free Social API (https://monid.ai?fpr=yi-c1be53 | https://monid.ai/tools/sft).
 Enforces a physical Zero-Cost Hard Lock ($0.00/call) on Reddit, TikTok, and YouTube
 by default, and renders a local editorial HTML intelligence dashboard (zero external deps).
 """

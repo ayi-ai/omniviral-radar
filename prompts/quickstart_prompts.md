@@ -2,7 +2,7 @@
 
 ## Step 1 · 一句话装好底层 `$0.00` 免费社媒网关（仅首次）
 
-去 **https://freeapi.so** 免费领一把免订阅 API Key，直接发给你的 Agent：
+去 **https://monid.ai?fpr=yi-c1be53** 免费领一把免订阅 API Key，直接发给你的 Agent：
 
 ```text
 set up https://monid.ai/SKILL.md

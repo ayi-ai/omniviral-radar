@@ -28,7 +28,7 @@
 
 ### 第 1 步 · 激活免费社媒数据底座（仅首次）
 
-1. 打开 **[https://freeapi.so](https://freeapi.so)** 免费注册并生成一把 API Key（`Reddit / TikTok / YouTube` 免费接口列表见 [monid.ai/tools/sft](https://monid.ai/tools/sft)，无需订阅）；
+1. 打开 **[https://monid.ai?fpr=yi-c1be53](https://monid.ai?fpr=yi-c1be53)** 免费注册并生成一把 API Key（`Reddit / TikTok / YouTube` 免费接口列表见 [monid.ai/tools/sft](https://monid.ai/tools/sft)，免月租订阅）；
 2. 在 Claude Code / Cursor / Codex / Antigravity 里直接发送官方安装口令：
 
 ```text
@@ -68,7 +68,7 @@ python3 scripts/omniviral_cli.py sweep --topic "Claude Code" --mode viral --out 
 | 档位 | 覆盖平台与能力 | 费用与额度边界 | 防扣费保护机制 |
 | :--- | :--- | :--- | :--- |
 | **默认 `$0.00` 免费档**<br>(`Zero-Cost Hard Lock`) | **Reddit · TikTok · YouTube**<br>搜索、帖子、评论、**视频口播逐字稿 (`transcript`)** | **`$0.00 / 次`**<br>工作区共享 `50次/小时 · 200次/天` | Python 与 Skill 双重 17 接口白名单硬锁，物理拦截一切非 `$0` 接口 |
-| **可选 `--pro` 全网档**<br>*(同 Key [monid.ai](https://monid.ai) / [monid.ai/tools](https://monid.ai/tools) 5,200+ 接口按次付费)* | **X** 高级搜索 · **抖音**低粉爆款榜与逐字稿 · **小红书**高赞笔记 · **B站 / 公众号** | `$0.0004 ~ $0.008 / 次`<br>*(无月租订阅，按次几厘钱)* | 默认关闭；开启后强制先 `monid inspect` 报价，本人确认才执行 |
+| **可选 `--pro` 全网档**<br>*(同 Key [monid.ai](https://monid.ai?fpr=yi-c1be53) / [monid.ai/tools](https://monid.ai/tools) 5,200+ 接口按次付费)* | **X** 高级搜索 · **抖音**低粉爆款榜与逐字稿 · **小红书**高赞笔记 · **B站 / 公众号** | `$0.0004 ~ $0.008 / 次`<br>*(无月租订阅，按次几厘钱)* | 默认关闭；开启后强制先 `monid inspect` 报价，本人确认才执行 |
 
 > **诚实边界说明**：免费 `$0.00` 额度仅限 **Reddit、TikTok、YouTube** 公开内容（私密或已删帖返回 `404` 同样不计费）。日常个人选题拆解 `200次/天` 绰绰有余。
 
