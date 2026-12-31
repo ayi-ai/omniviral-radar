@@ -9,6 +9,7 @@ from pathlib import Path
 
 from scripts.omniviral.client import (
     MonidClient,
+    _extract_cost_from_meta,
     format_cost_usd,
     parse_balance_usd,
     safe_float,
@@ -446,6 +447,25 @@ class TestClientResilience(unittest.TestCase):
         for bad_usd in ("-$-5.00", "--$5.00", "$--5.00", "-$-0.05 USD", "--$5.00 USD"):
             self.assertIsNone(safe_float(bad_usd), f"safe_float should reject {bad_usd!r}")
             self.assertIsNone(parse_balance_usd(bad_usd), f"parse_balance_usd should reject {bad_usd!r}")
+
+        # P2-1 regression: post-run stdout fallback must reject range prefixes like "$0.001 - $5.00"
+        for range_stdout in (
+            "Cost: $0.001 - $5.00",
+            "Cost: $0.001 USD - $5.00 USD",
+            "Price: $0.001–$5.00",
+            "Charged: $0.001 ~ $5.00",
+            "Cost: $0.001 to $5.00",
+            "Price: $0.001 - 5.00",
+            "Cost: -$-5.00",
+            "Cost: --$5.00",
+        ):
+            self.assertIsNone(
+                _extract_cost_from_meta({}, range_stdout),
+                f"_extract_cost_from_meta should reject range/malformed stdout: {range_stdout!r}",
+            )
+        self.assertEqual(_extract_cost_from_meta({}, "Run done (Cost: $0.0007, time: 1s)"), 0.0007)
+        self.assertEqual(_extract_cost_from_meta({}, "Run done (Cost: $0.0007 USD)"), 0.0007)
+        self.assertEqual(_extract_cost_from_meta({}, "Cost: $0.0000 - completed"), 0.0)
 
         def _neg_cost(cmd, subcmd, provider, endpoint, body, out_path, save_path, call_num):
             if subcmd == "run":

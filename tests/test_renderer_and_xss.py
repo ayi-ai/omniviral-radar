@@ -407,6 +407,145 @@ class TestRendererAndXSS(unittest.TestCase):
             "Community Friction",
         )
 
+    def test_v12_audit_p1_url_secret_redaction_ipv6_crash_and_mode_filter_linkages(self) -> None:
+        # 1. Logic P1-1: Secret & home-path leaks inside URLs fail closed to "#"
+        fake_monid = "monid" + "_" + "secret_test_1234567890"
+        fake_sk = "sk" + "-" + "secret_test_abcdef123456"
+        fake_mac = "/" + "Users" + "/exampleuser/secret"
+        fake_linux = "/" + "home" + "/exampleuser/secret"
+        secret_urls = [
+            f"https://example.com/watch?k={fake_monid}&p={fake_mac}",
+            f"https://reddit.com{fake_mac}",
+            f"https://example.com/api?key={fake_sk}",
+            f"https://example.com/path?p=%2FUsers%2Fexampleuser%2Fsecret",
+            f"https://example.com{fake_linux}",
+            "https://example.com/cb?api_key=abcdef1234567890",
+        ]
+        for bad_u in secret_urls:
+            self.assertEqual(sanitize_url(bad_u), "#", f"Secret/path URL must fail closed: {bad_u!r}")
+
+        # 2. Logic P1-2: Malformed bracketed IPv6 & invalid port URLs never crash urlparse()
+        malformed_urls = [
+            "https://[invalid-ipv6",
+            "https://[::1",
+            "https://a]b/c",
+            "https://example.com:99999/out-of-range",
+            "https://example.com:notaport/bad",
+        ]
+        for bad_ipv6 in malformed_urls:
+            self.assertEqual(sanitize_url(bad_ipv6), "#", f"Malformed URL must return '#' safely: {bad_ipv6!r}")
+
+        # End-to-end render with secret + malformed IPv6 URLs across all slots never crashes or leaks
+        hostile_url_bundle = {
+            "topic": "URL Audit",
+            "mode": "truth",
+            "billing_audit": {"total_cost_usd": "$0.0000", "total_calls": 2},
+            "viral_hooks": [
+                {
+                    "platform": "YouTube",
+                    "title": "Course with $4 million proof",
+                    "views": 100000,
+                    "likes": 1000,
+                    "duration_sec": 3600,
+                    "url": f"https://example.com/watch?k={fake_monid}&p={fake_mac}",
+                    "opening_transcript": "I built a $4 million business using this full course.",
+                    "hook_type": "outcome_proof",
+                    "hook_mechanism": "Proof",
+                    "run_id": "01AUDIT1",
+                }
+            ],
+            "pain_points": [
+                {
+                    "subreddit": "r/cursor",
+                    "title": "Broken quota",
+                    "excerpt": "Rate limit hits fast",
+                    "score": 50,
+                    "comments": 10,
+                    "url": "https://[invalid-ipv6",
+                }
+            ],
+            "mode_insights": {
+                "truth_matrix": {
+                    "blue_claims": [
+                        {
+                            "claim": "Course proof claim",
+                            "source_title": "Course with $4 million proof",
+                            "source_url": f"https://example.com/watch?k={fake_monid}",
+                            "author": "Creator",
+                            "views": 100000,
+                            # Intentionally omit hook_type to verify fallback propagation by title/classifier
+                        }
+                    ],
+                    "red_friction": [
+                        {
+                            "friction": "Comment-only unique friction token ZZZ_UNIQUE_RED",
+                            "source_title": "Comment thread",
+                            "source_url": "https://[::1",
+                            "subreddit": "Reddit Comment",
+                            "score": 19,
+                        }
+                    ],
+                    "verdict_summary": "Balanced verdict",
+                }
+            },
+            "drafts": {"x_post": "X", "xiaohongshu": "XHS", "douyin_3s": "DY"},
+            "runs_ledger": [],
+        }
+        rendered_truth = render_editorial_html(hostile_url_bundle)
+        self._assert_zero_xss_and_palette_invariants(rendered_truth)
+        self.assertNotIn(fake_monid, rendered_truth)
+        self.assertNotIn("exampleuser", rendered_truth)
+        self.assertNotIn("[invalid-ipv6", rendered_truth)
+
+        # 3. UX P1-2 + Logic P1-3: Truth blue_claims hook_type populated & filter logic wired
+        island_truth = json.loads(_extract_data_island(rendered_truth))
+        self.assertEqual(island_truth["truth_matrix"]["blue_claims"][0]["hook_type"], "outcome_proof")
+        self.assertIn("b.hook_type !== state.hookType", rendered_truth)
+        # Initial count includes hooks + pains + truth_matrix cards (1 + 1 + 1 + 1 = 4)
+        self.assertIn("4 / 4 signals", rendered_truth)
+
+        # 4. UX P1-1 + UX P1-3 + Logic P2-2: /hunt opportunity pain_category, filter linkage, and >=32/36px tap target
+        hunt_bundle = {
+            "topic": "Invoice CLI",
+            "mode": "hunt",
+            "billing_audit": {"total_cost_usd": "$0.0000", "total_calls": 3},
+            "viral_hooks": [],
+            "pain_points": [
+                {
+                    "subreddit": "r/SideProject",
+                    "pain_category": "Pricing & Billing Friction",
+                    "title": "Subscription too expensive",
+                    "excerpt": "Paying $99/mo just for CSV export",
+                    "score": 88,
+                    "comments": 14,
+                    "url": "https://reddit.com/r/SideProject/comments/10",
+                }
+            ],
+            "mode_insights": {
+                "opportunities": [
+                    {
+                        "pain_quote": "Manual workflow takes 3 hours every day",
+                        "source_url": "https://reddit.com/r/SideProject/comments/11",
+                        "platform": "Reddit (r/SideProject)",
+                        "signal_strength": "高频手动痛点",
+                        "existing_flaw": "Too manual",
+                        "mvp_angle": "CLI automation",
+                        # Omit pain_category & subreddit to verify fallback inference in renderer
+                    }
+                ]
+            },
+            "drafts": {"x_post": "X", "xiaohongshu": "XHS", "douyin_3s": "DY"},
+            "runs_ledger": [],
+        }
+        rendered_hunt = render_editorial_html(hunt_bundle)
+        self._assert_zero_xss_and_palette_invariants(rendered_hunt)
+        island_hunt = json.loads(_extract_data_island(rendered_hunt))
+        self.assertEqual(island_hunt["opportunities"][0]["pain_category"], "Agent Workflow & Craft")
+        self.assertEqual(island_hunt["opportunities"][0]["subreddit"], "r/SideProject")
+        self.assertIn("o.pain_category !== state.category", rendered_hunt)
+        self.assertIn("min-height: 32px;", rendered_hunt)
+        self.assertIn("min-height: 36px;", rendered_hunt)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Callable, Mapping, Sequence
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 DEFAULT_APPROVAL_TTL_SEC = 300.0
 
@@ -901,7 +901,7 @@ def resolve_contained_path(out_dir: Path, filename: str) -> Path:
 
 
 def sanitize_url(url: object) -> str:
-    """Allow ONLY ``http``/``https`` URLs with a valid hostname; neutralize everything else to ``#``."""
+    """Allow ONLY ``http``/``https`` URLs with a valid hostname and zero leaked secrets/paths; else ``#``."""
     if not isinstance(url, str):
         return "#"
     cleaned = url.strip()
@@ -909,10 +909,22 @@ def sanitize_url(url: object) -> str:
         return "#"
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
         return "#"
-    parsed = urlparse(cleaned)
-    if parsed.scheme.lower() not in ("http", "https"):
+    # Fail closed if the raw or percent-decoded URL leaks an API key, Bearer token, or local home path
+    if redact_sensitive(cleaned) != cleaned:
         return "#"
-    if not parsed.netloc or not parsed.hostname or any(ch.isspace() for ch in parsed.netloc):
+    decoded = unquote(cleaned)
+    if redact_sensitive(decoded) != decoded:
+        return "#"
+    try:
+        parsed = urlparse(cleaned)
+        scheme = parsed.scheme.lower()
+        hostname = parsed.hostname
+        _ = parsed.port
+    except ValueError:
+        return "#"
+    if scheme not in ("http", "https"):
+        return "#"
+    if not parsed.netloc or not hostname or any(ch.isspace() for ch in parsed.netloc):
         return "#"
     return cleaned
 

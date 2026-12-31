@@ -278,13 +278,24 @@ def synthesize_truth_matrix(
     blue_claims: list[dict[str, Any]] = []
     for hook in viral_hooks[:3]:
         claim_text = hook.get("core_skeleton") or hook.get("opening_transcript") or hook.get("title") or ""
+        src_title = str(hook.get("title") or topic)[:120]
+        views_val = safe_int(hook.get("views"))
+        hook_type = str(hook.get("hook_type") or "").strip()
+        if not hook_type:
+            hook_type = classify_hook_mechanism(
+                str(hook.get("opening_transcript") or claim_text),
+                title=src_title,
+                views=views_val,
+                duration_sec=safe_int(hook.get("duration_sec")),
+            )[0]
         blue_claims.append(
             {
                 "claim": _short_quote(claim_text, 180),
-                "source_title": str(hook.get("title") or topic)[:120],
+                "source_title": src_title,
                 "source_url": sanitize_url(hook.get("url")),
                 "author": str(hook.get("author") or "YouTube Creator"),
-                "views": safe_int(hook.get("views")),
+                "views": views_val,
+                "hook_type": hook_type,
             }
         )
 
@@ -292,13 +303,16 @@ def synthesize_truth_matrix(
     for post in pain_points[:4]:
         body = str(post.get("excerpt") or "").strip()
         title = str(post.get("title") or "").strip()
+        sub = str(post.get("subreddit") or "r/community")
         friction_txt = f"{title} — {_short_quote(body, 110)}" if body else title
+        pain_cat = str(post.get("pain_category") or "").strip() or classify_pain_category(title, body, sub)
         red_friction.append(
             {
                 "friction": _short_quote(friction_txt, 200),
                 "source_title": title[:120],
                 "source_url": sanitize_url(post.get("url")),
-                "subreddit": str(post.get("subreddit") or "r/community"),
+                "subreddit": sub,
+                "pain_category": pain_cat,
                 "score": safe_int(post.get("score")),
             }
         )
@@ -306,12 +320,15 @@ def synthesize_truth_matrix(
         txt = str(comm.get("text") or "").strip()
         if not txt:
             continue
+        src_title = str(comm.get("source_title") or f"{topic} discussion")[:120]
+        sub_label = str(comm.get("platform") or "Reddit Comment")
         red_friction.append(
             {
                 "friction": _short_quote(txt, 180),
-                "source_title": str(comm.get("source_title") or f"{topic} discussion")[:120],
+                "source_title": src_title,
                 "source_url": sanitize_url(comm.get("source_url")),
-                "subreddit": str(comm.get("platform") or "Reddit Comment"),
+                "subreddit": sub_label,
+                "pain_category": classify_pain_category(src_title, txt, sub_label),
                 "score": safe_int(comm.get("likes")),
             }
         )
@@ -418,13 +435,17 @@ def synthesize_opportunities(
         if any(kw in lower for kw in _BUYING_INTENT_MANUAL):
             intent_bonus += 200
         signal, flaw, mvp = _infer_flaw_and_mvp(topic, quote)
+        sub = str(post.get("subreddit") or "r/community").strip() or "r/community"
+        pain_cat = str(post.get("pain_category") or "").strip() or classify_pain_category(title, excerpt, sub)
         candidates.append(
             (
                 intent_bonus + score,
                 {
                     "pain_quote": _short_quote(quote, 220),
                     "source_url": sanitize_url(post.get("url")),
-                    "platform": f"Reddit ({post.get('subreddit', 'r/community')})",
+                    "platform": f"Reddit ({sub})",
+                    "subreddit": sub,
+                    "pain_category": pain_cat,
                     "signal_strength": signal,
                     "existing_flaw": flaw,
                     "mvp_angle": mvp,
@@ -447,13 +468,17 @@ def synthesize_opportunities(
         if any(kw in lower for kw in _BUYING_INTENT_MANUAL):
             intent_bonus += 200
         signal, flaw, mvp = _infer_flaw_and_mvp(topic, text)
+        plat_label = str(comm.get("platform") or "Video Comment")
+        pain_cat = classify_pain_category(str(comm.get("source_title") or ""), text, plat_label)
         candidates.append(
             (
                 intent_bonus + likes,
                 {
                     "pain_quote": _short_quote(text, 220),
                     "source_url": sanitize_url(comm.get("source_url")),
-                    "platform": str(comm.get("platform") or "Video Comment"),
+                    "platform": plat_label,
+                    "subreddit": "",
+                    "pain_category": pain_cat,
                     "signal_strength": signal,
                     "existing_flaw": flaw,
                     "mvp_angle": mvp,

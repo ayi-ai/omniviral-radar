@@ -81,10 +81,14 @@ class TestModesAndSynthesis(unittest.TestCase):
         self.assertGreaterEqual(len(yt_hooks), 2)
         self.assertLessEqual(len(yt_hooks), 3)
 
-        # Red-vs-Blue truth_matrix populated
+        # Red-vs-Blue truth_matrix populated with hook_type & pain_category linkage
         matrix = bundle["mode_insights"]["truth_matrix"]
         self.assertGreaterEqual(len(matrix["blue_claims"]), 2)
         self.assertGreaterEqual(len(matrix["red_friction"]), 2)
+        for bc in matrix["blue_claims"]:
+            self.assertTrue(bc.get("hook_type"))
+        for rf in matrix["red_friction"]:
+            self.assertTrue(rf.get("pain_category"))
         self.assertTrue(matrix["verdict_summary"])
         self.assertTrue(matrix["recommended_for"])
         self.assertTrue(matrix["avoid_if"])
@@ -111,10 +115,11 @@ class TestModesAndSynthesis(unittest.TestCase):
 
         opps = bundle["mode_insights"]["opportunities"]
         self.assertGreaterEqual(len(opps), 3)
-        required_keys = {"pain_quote", "source_url", "platform", "existing_flaw", "mvp_angle"}
+        required_keys = {"pain_quote", "source_url", "platform", "pain_category", "existing_flaw", "mvp_angle"}
         for opp in opps:
             self.assertTrue(required_keys.issubset(opp.keys()))
             self.assertTrue(opp["pain_quote"])
+            self.assertTrue(opp["pain_category"])
             self.assertTrue(opp["source_url"].startswith("https://"))
             self.assertTrue(opp["mvp_angle"])
 

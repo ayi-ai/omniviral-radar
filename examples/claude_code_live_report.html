@@ -771,7 +771,16 @@
   .opp-plat { font-size: 11.5px; color: var(--ink-2); font-weight: 650; }
   .opp-sig { font-size: 11px; color: var(--signal); font-weight: 750; }
   .opp-quote { font-weight: 600; color: var(--ink); margin-bottom: 5px; }
-  .opp-link { font-size: 12px; color: var(--accent); text-decoration: none; font-weight: 650; }
+  .opp-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 32px;
+    padding: 4px 0;
+    font-size: 12px;
+    color: var(--accent);
+    text-decoration: none;
+    font-weight: 650;
+  }
   .opp-link:hover { text-decoration: underline; }
   .opp-mvp { color: var(--ink); font-weight: 550; }
 
@@ -969,6 +978,9 @@
       flex-wrap: wrap;
       align-items: center;
       gap: 8px;
+    }
+    .opp-link {
+      min-height: 36px;
     }
   }
   @media (max-width: 640px) {
@@ -1624,7 +1636,8 @@
     function blueMatches(b) {
       if (state.platform !== 'all' && state.platform !== 'youtube') return false;
       if (state.category !== 'all' || state.subreddit !== 'all') return false;
-      return matchesQuery([b.author, b.source_title, b.claim], state.query);
+      if (state.hookType !== 'all' && b.hook_type !== state.hookType) return false;
+      return matchesQuery([b.author, b.source_title, b.claim, b.hook_type], state.query);
     }
 
     function redMatches(r) {
@@ -1638,9 +1651,10 @@
     function oppMatches(o) {
       if (state.platform !== 'all' && o.platform_key !== state.platform) return false;
       if (state.hookType !== 'all') return false;
-      if (state.subreddit !== 'all' && (o.platform || '').indexOf(state.subreddit) === -1) return false;
+      if (state.category !== 'all' && o.pain_category !== state.category && o.subreddit !== state.category) return false;
+      if (state.subreddit !== 'all' && o.subreddit !== state.subreddit && (o.platform || '').indexOf(state.subreddit) === -1) return false;
       return matchesQuery([
-        o.platform, o.signal_strength, o.pain_quote, o.existing_flaw, o.mvp_angle
+        o.platform, o.subreddit, o.pain_category, o.signal_strength, o.pain_quote, o.existing_flaw, o.mvp_angle
       ], state.query);
     }
 
@@ -1838,7 +1852,10 @@
           matchedBlueCount++;
           var bc = el('article', 'matrix-card blue');
           var bm = el('div', 'row-meta');
-          bm.appendChild(el('span', 'eyebrow-tag blue-truth', 'BLUE · ' + (blues[bi].author || 'YouTube')));
+          var bLeft = el('div', 'meta-left');
+          bLeft.appendChild(el('span', 'eyebrow-tag blue-truth', 'BLUE · ' + (blues[bi].author || 'YouTube')));
+          if (blues[bi].hook_type) bLeft.appendChild(el('span', 'meta-pill num', blues[bi].hook_type));
+          bm.appendChild(bLeft);
           bm.appendChild(el('span', 'num-stat num', formatNum(blues[bi].views) + ' views'));
           bc.appendChild(bm);
           bc.appendChild(makeSafeLink(blues[bi].source_title || '', blues[bi].source_url, 'row-title'));
@@ -1911,18 +1928,12 @@
         if (huntPanel) huntPanel.hidden = filtering && matchedOppsCount === 0;
       }
 
-      var totalAll = 0;
-      var visibleCount = 0;
-      if (hooks.length > 0 || pains.length > 0) {
-        totalAll = hooks.length + pains.length + (Array.isArray(opps) ? opps.length : 0);
-        visibleCount = matchedHooks.length + matchedPains.length + (Array.isArray(opps) ? matchedOppsCount : 0);
-      } else if (tm) {
-        totalAll = (tm.blue_claims || []).length + (tm.red_friction || []).length;
-        visibleCount = matchedBlueCount + matchedRedCount;
-      } else if (Array.isArray(opps)) {
-        totalAll = opps.length;
-        visibleCount = matchedOppsCount;
-      }
+      var totalAll = hooks.length + pains.length +
+        (tm ? ((tm.blue_claims || []).length + (tm.red_friction || []).length) : 0) +
+        (Array.isArray(opps) ? opps.length : 0);
+      var visibleCount = matchedHooks.length + matchedPains.length +
+        (tm ? (matchedBlueCount + matchedRedCount) : 0) +
+        (Array.isArray(opps) ? matchedOppsCount : 0);
 
       var countEl = document.getElementById('filter-count');
       if (countEl) {

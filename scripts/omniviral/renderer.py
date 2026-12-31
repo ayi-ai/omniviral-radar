@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from typing import Any
 
 from .client import safe_int
@@ -197,17 +198,36 @@ def _normalize_dashboard_data(data: Any) -> dict[str, Any]:
     if mode == "truth" or isinstance(mode_insights_raw.get("truth_matrix"), dict):
         tm_raw = mode_insights_raw.get("truth_matrix")
         if isinstance(tm_raw, dict):
+            hook_type_by_url: dict[str, str] = {}
+            hook_type_by_title: dict[str, str] = {}
+            for h in viral_hooks:
+                if h["url"] != "#":
+                    hook_type_by_url[h["url"]] = h["hook_type"]
+                if h["title"]:
+                    hook_type_by_title[h["title"].lower()] = h["hook_type"]
             blue_claims: list[dict[str, Any]] = []
             for item in tm_raw.get("blue_claims") if isinstance(tm_raw.get("blue_claims"), list) else []:
                 if not isinstance(item, dict):
                     continue
+                src_url = sanitize_url(item.get("source_url"))
+                src_title = _clean_text(item.get("source_title") or "")
+                claim_txt = _clean_text(item.get("claim") or "")
+                views_val = max(0, safe_int(item.get("views", 0)))
+                ht = _clean_text(item.get("hook_type") or "")
+                if not ht and src_url != "#":
+                    ht = hook_type_by_url.get(src_url, "")
+                if not ht and src_title:
+                    ht = hook_type_by_title.get(src_title.lower(), "")
+                if not ht:
+                    ht = classify_hook_mechanism(claim_txt, title=src_title, views=views_val)[0]
                 blue_claims.append(
                     {
                         "author": _clean_text(item.get("author") or "YouTube") or "YouTube",
-                        "views": max(0, safe_int(item.get("views", 0))),
-                        "source_title": _clean_text(item.get("source_title") or ""),
-                        "source_url": sanitize_url(item.get("source_url")),
-                        "claim": _clean_text(item.get("claim") or ""),
+                        "views": views_val,
+                        "source_title": src_title,
+                        "source_url": src_url,
+                        "claim": claim_txt,
+                        "hook_type": ht,
                         "platform_key": "youtube",
                     }
                 )
@@ -253,15 +273,27 @@ def _normalize_dashboard_data(data: Any) -> dict[str, Any]:
                 if not isinstance(opp, dict):
                     continue
                 plat_txt = _clean_text(opp.get("platform") or "")
+                pain_quote = _clean_text(opp.get("pain_quote") or "")
+                existing_flaw = _clean_text(opp.get("existing_flaw") or "")
+                sub = _clean_text(opp.get("subreddit") or "")
+                if not sub:
+                    m_sub = re.search(r"\br/[A-Za-z0-9_]+", plat_txt)
+                    if m_sub:
+                        sub = m_sub.group(0)
+                pain_cat = _clean_text(opp.get("pain_category") or "") or classify_pain_category(
+                    pain_quote, existing_flaw, sub or plat_txt
+                )
                 opportunities.append(
                     {
                         "index": idx,
                         "platform": plat_txt,
                         "platform_key": _infer_platform_key(plat_txt),
+                        "subreddit": sub,
+                        "pain_category": pain_cat,
                         "signal_strength": _clean_text(opp.get("signal_strength") or ""),
-                        "pain_quote": _clean_text(opp.get("pain_quote") or ""),
+                        "pain_quote": pain_quote,
                         "source_url": sanitize_url(opp.get("source_url")),
-                        "existing_flaw": _clean_text(opp.get("existing_flaw") or ""),
+                        "existing_flaw": existing_flaw,
                         "mvp_angle": _clean_text(opp.get("mvp_angle") or ""),
                         "engagement": max(0, safe_int(opp.get("engagement", 0))),
                     }
@@ -334,29 +366,22 @@ def _compute_initial_counts(model: dict[str, Any]) -> dict[str, Any]:
     opps = model["opportunities"]
 
     plat_counts: dict[str, int] = {"all": 0, "tiktok": 0, "youtube": 0, "reddit": 0}
-    if hooks or pains:
-        for h in hooks:
-            plat_counts["all"] += 1
-            pk = h["platform_key"]
-            if pk in plat_counts:
-                plat_counts[pk] += 1
-        for p in pains:
-            plat_counts["all"] += 1
-            plat_counts["reddit"] += 1
-        if opps is not None:
-            for o in opps:
-                plat_counts["all"] += 1
-                pk = o["platform_key"]
-                if pk in plat_counts:
-                    plat_counts[pk] += 1
-    elif tm is not None:
+    for h in hooks:
+        plat_counts["all"] += 1
+        pk = h["platform_key"]
+        if pk in plat_counts:
+            plat_counts[pk] += 1
+    for _ in pains:
+        plat_counts["all"] += 1
+        plat_counts["reddit"] += 1
+    if tm is not None:
         for _ in tm["blue_claims"]:
             plat_counts["all"] += 1
             plat_counts["youtube"] += 1
         for _ in tm["red_friction"]:
             plat_counts["all"] += 1
             plat_counts["reddit"] += 1
-    elif opps is not None:
+    if opps is not None:
         for o in opps:
             plat_counts["all"] += 1
             pk = o["platform_key"]
@@ -365,12 +390,16 @@ def _compute_initial_counts(model: dict[str, Any]) -> dict[str, Any]:
 
     cat_counts: dict[str, int] = {}
     sub_counts: dict[str, int] = {}
-    pain_source = pains if pains else (tm["red_friction"] if tm is not None else [])
-    for p in pain_source:
-        cat = str(p.get("pain_category") or "").strip()
+    friction_sources: list[dict[str, Any]] = list(pains)
+    if tm is not None:
+        friction_sources.extend(tm["red_friction"])
+    if opps is not None:
+        friction_sources.extend(opps)
+    for item in friction_sources:
+        cat = str(item.get("pain_category") or "").strip()
         if cat:
             cat_counts[cat] = cat_counts.get(cat, 0) + 1
-        sub = str(p.get("subreddit") or "").strip()
+        sub = str(item.get("subreddit") or "").strip()
         if sub:
             sub_counts[sub] = sub_counts.get(sub, 0) + 1
 
@@ -379,6 +408,11 @@ def _compute_initial_counts(model: dict[str, Any]) -> dict[str, Any]:
         ht = str(h.get("hook_type") or "").strip()
         if ht:
             hook_type_counts[ht] = hook_type_counts.get(ht, 0) + 1
+    if tm is not None:
+        for b in tm["blue_claims"]:
+            ht = str(b.get("hook_type") or "").strip()
+            if ht:
+                hook_type_counts[ht] = hook_type_counts.get(ht, 0) + 1
 
     return {
         "platforms": plat_counts,
@@ -424,7 +458,10 @@ def _render_truth_panel(truth_matrix: dict[str, Any]) -> str:
             f"""
             <article class="matrix-card blue">
               <div class="row-meta">
-                <span class="eyebrow-tag blue-truth">BLUE · {_esc(item['author'])}</span>
+                <div class="meta-left">
+                  <span class="eyebrow-tag blue-truth">BLUE · {_esc(item['author'])}</span>
+                  <span class="meta-pill num">{_esc(item['hook_type'])}</span>
+                </div>
                 <span class="num-stat num">{views_str} views</span>
               </div>
               <a class="row-title" {_safe_href_attrs(item['source_url'])}>{_esc(item['source_title'])}</a>
@@ -1512,7 +1549,16 @@ def render_editorial_html(data: dict[str, Any]) -> str:
   .opp-plat {{ font-size: 11.5px; color: var(--ink-2); font-weight: 650; }}
   .opp-sig {{ font-size: 11px; color: var(--signal); font-weight: 750; }}
   .opp-quote {{ font-weight: 600; color: var(--ink); margin-bottom: 5px; }}
-  .opp-link {{ font-size: 12px; color: var(--accent); text-decoration: none; font-weight: 650; }}
+  .opp-link {{
+    display: inline-flex;
+    align-items: center;
+    min-height: 32px;
+    padding: 4px 0;
+    font-size: 12px;
+    color: var(--accent);
+    text-decoration: none;
+    font-weight: 650;
+  }}
   .opp-link:hover {{ text-decoration: underline; }}
   .opp-mvp {{ color: var(--ink); font-weight: 550; }}
 
@@ -1710,6 +1756,9 @@ def render_editorial_html(data: dict[str, Any]) -> str:
       flex-wrap: wrap;
       align-items: center;
       gap: 8px;
+    }}
+    .opp-link {{
+      min-height: 36px;
     }}
   }}
   @media (max-width: 640px) {{
@@ -2149,7 +2198,8 @@ def render_editorial_html(data: dict[str, Any]) -> str:
     function blueMatches(b) {{
       if (state.platform !== 'all' && state.platform !== 'youtube') return false;
       if (state.category !== 'all' || state.subreddit !== 'all') return false;
-      return matchesQuery([b.author, b.source_title, b.claim], state.query);
+      if (state.hookType !== 'all' && b.hook_type !== state.hookType) return false;
+      return matchesQuery([b.author, b.source_title, b.claim, b.hook_type], state.query);
     }}
 
     function redMatches(r) {{
@@ -2163,9 +2213,10 @@ def render_editorial_html(data: dict[str, Any]) -> str:
     function oppMatches(o) {{
       if (state.platform !== 'all' && o.platform_key !== state.platform) return false;
       if (state.hookType !== 'all') return false;
-      if (state.subreddit !== 'all' && (o.platform || '').indexOf(state.subreddit) === -1) return false;
+      if (state.category !== 'all' && o.pain_category !== state.category && o.subreddit !== state.category) return false;
+      if (state.subreddit !== 'all' && o.subreddit !== state.subreddit && (o.platform || '').indexOf(state.subreddit) === -1) return false;
       return matchesQuery([
-        o.platform, o.signal_strength, o.pain_quote, o.existing_flaw, o.mvp_angle
+        o.platform, o.subreddit, o.pain_category, o.signal_strength, o.pain_quote, o.existing_flaw, o.mvp_angle
       ], state.query);
     }}
 
@@ -2363,7 +2414,10 @@ def render_editorial_html(data: dict[str, Any]) -> str:
           matchedBlueCount++;
           var bc = el('article', 'matrix-card blue');
           var bm = el('div', 'row-meta');
-          bm.appendChild(el('span', 'eyebrow-tag blue-truth', 'BLUE · ' + (blues[bi].author || 'YouTube')));
+          var bLeft = el('div', 'meta-left');
+          bLeft.appendChild(el('span', 'eyebrow-tag blue-truth', 'BLUE · ' + (blues[bi].author || 'YouTube')));
+          if (blues[bi].hook_type) bLeft.appendChild(el('span', 'meta-pill num', blues[bi].hook_type));
+          bm.appendChild(bLeft);
           bm.appendChild(el('span', 'num-stat num', formatNum(blues[bi].views) + ' views'));
           bc.appendChild(bm);
           bc.appendChild(makeSafeLink(blues[bi].source_title || '', blues[bi].source_url, 'row-title'));
@@ -2436,18 +2490,12 @@ def render_editorial_html(data: dict[str, Any]) -> str:
         if (huntPanel) huntPanel.hidden = filtering && matchedOppsCount === 0;
       }}
 
-      var totalAll = 0;
-      var visibleCount = 0;
-      if (hooks.length > 0 || pains.length > 0) {{
-        totalAll = hooks.length + pains.length + (Array.isArray(opps) ? opps.length : 0);
-        visibleCount = matchedHooks.length + matchedPains.length + (Array.isArray(opps) ? matchedOppsCount : 0);
-      }} else if (tm) {{
-        totalAll = (tm.blue_claims || []).length + (tm.red_friction || []).length;
-        visibleCount = matchedBlueCount + matchedRedCount;
-      }} else if (Array.isArray(opps)) {{
-        totalAll = opps.length;
-        visibleCount = matchedOppsCount;
-      }}
+      var totalAll = hooks.length + pains.length +
+        (tm ? ((tm.blue_claims || []).length + (tm.red_friction || []).length) : 0) +
+        (Array.isArray(opps) ? opps.length : 0);
+      var visibleCount = matchedHooks.length + matchedPains.length +
+        (tm ? (matchedBlueCount + matchedRedCount) : 0) +
+        (Array.isArray(opps) ? matchedOppsCount : 0);
 
       var countEl = document.getElementById('filter-count');
       if (countEl) {{
