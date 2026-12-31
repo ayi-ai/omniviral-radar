@@ -546,6 +546,463 @@ class TestRendererAndXSS(unittest.TestCase):
         self.assertIn("min-height: 32px;", rendered_hunt)
         self.assertIn("min-height: 36px;", rendered_hunt)
 
+    def test_v13_cache_summary_trend_badges_deltas_and_calm_cache_hit_ledger(self) -> None:
+        trend_bundle = {
+            "schema_version": "1.3.0",
+            "topic": "Claude Code",
+            "mode": "viral",
+            "generated_at": "2026-12-31 08:00 UTC",
+            "billing_audit": {
+                "mode_label": "ZERO-COST HARD LOCK ($0.00)",
+                "balance_before": "$5.00 USD",
+                "balance_after": "$5.00 USD",
+                "total_cost_usd": "$0.0000",
+                "total_calls": 5,
+                "cost_anomaly": False,
+                "pro_enabled": False,
+            },
+            "cache_summary": {
+                "enabled": True,
+                "db_name": "omniviral_cache.sqlite",
+                "ttl_hours": 168,
+                "cache_hits": 2,
+                "live_calls": 3,
+                "api_calls_saved": 2,
+                "new_items": 1,
+                "cached_items": 2,
+                "updated_items": 2,
+                "run_number": 2,
+            },
+            "viral_hooks": [
+                {
+                    "platform": "TikTok",
+                    "title": "How to make viral 3D videos with Claude Code (@whatif.sim) — Long Benchmark Follow-Up Edition",
+                    "author": "@whatif.sim",
+                    "views": 2355748,
+                    "likes": 173697,
+                    "duration_sec": 63,
+                    "url": "https://www.tiktok.com/@whatif.sim/video/7701790220236131597",
+                    "opening_transcript": "Uh, Claude, my last video got 6 views. This one got 2.6 million.",
+                    "hook_type": "numeric_contrast",
+                    "hook_mechanism": "Extreme numeric contrast",
+                    "run_id": "cache-hit",
+                    "canonical_id": "tiktok:7701790220236131597",
+                    "dedup_status": "updated",
+                    "seen_count": 2,
+                    "cache_hit": True,
+                    "views_delta": 120000,
+                    "likes_delta": 8500,
+                },
+                {
+                    "platform": "YouTube",
+                    "title": "CLAUDE CODE ADVANCED FULL COURSE (3 HOURS)",
+                    "author": "Nick Saraev",
+                    "views": 650509,
+                    "likes": 9732,
+                    "duration_sec": 11903,
+                    "url": "https://www.youtube.com/watch?v=UPtmKh1vMN8",
+                    "opening_transcript": "Hey, this is the definitive Claude Code course.",
+                    "hook_type": "outcome_proof",
+                    "hook_mechanism": "Real business proof",
+                    "run_id": "01LIVE002",
+                    "canonical_id": "youtube:UPtmKh1vMN8",
+                    "dedup_status": "new",
+                    "seen_count": 1,
+                    "cache_hit": False,
+                    "views_delta": 0,
+                    "likes_delta": 0,
+                },
+                {
+                    "platform": "YouTube",
+                    "title": "Cached steady explainer",
+                    "author": "DevLab",
+                    "views": 95000,
+                    "likes": 3100,
+                    "duration_sec": 420,
+                    "url": "https://www.youtube.com/watch?v=demoVid0003",
+                    "opening_transcript": "Here is how subagents isolate context.",
+                    "hook_type": "direct_value",
+                    "hook_mechanism": "Direct value",
+                    "run_id": "cache-hit",
+                    "canonical_id": "youtube:demoVid0003",
+                    "dedup_status": "cached",
+                    "seen_count": 3,
+                    "cache_hit": True,
+                    "views_delta": 0,
+                    "likes_delta": 0,
+                },
+                {
+                    "platform": "TikTok",
+                    "title": "Negative views adjustment clip",
+                    "author": "@trim",
+                    "views": 18000,
+                    "likes": 900,
+                    "duration_sec": 35,
+                    "url": "https://www.tiktok.com/@trim/video/999999",
+                    "opening_transcript": "Testing negative metric delta rendering.",
+                    "hook_type": "direct_value",
+                    "hook_mechanism": "Direct",
+                    "run_id": "01LIVE004",
+                    "canonical_id": "tiktok:999999",
+                    "dedup_status": "updated",
+                    "seen_count": 2,
+                    "cache_hit": False,
+                    "views_delta": -350,
+                    "likes_delta": 0,
+                },
+                {
+                    "platform": "TikTok",
+                    "title": "Likes-only delta with seen_count=1",
+                    "author": "@likes",
+                    "views": 21000,
+                    "likes": 1420,
+                    "duration_sec": 40,
+                    "url": "https://www.tiktok.com/@likes/video/888888",
+                    "opening_transcript": "Likes climbed while views stayed steady.",
+                    "hook_type": "direct_value",
+                    "hook_mechanism": "Direct",
+                    "run_id": "01LIVE005",
+                    "canonical_id": "tiktok:888888",
+                    "dedup_status": "updated",
+                    "seen_count": 1,
+                    "cache_hit": False,
+                    "views_delta": 0,
+                    "likes_delta": 420,
+                },
+            ],
+            "pain_points": [
+                {
+                    "subreddit": "r/ClaudeAI",
+                    "pain_category": "Token & Context Bloat",
+                    "title": "I went through 8 weeks of my Claude Code logs.",
+                    "excerpt": "97.6% of tokens were re-reading conversation history.",
+                    "score": 281,
+                    "comments": 87,
+                    "url": "https://www.reddit.com/r/ClaudeAI/comments/1yla5gi/",
+                    "run_id": "cache-hit",
+                    "canonical_id": "reddit:1yla5gi",
+                    "dedup_status": "updated",
+                    "seen_count": 2,
+                    "cache_hit": True,
+                    "score_delta": 45,
+                    "comments_delta": 12,
+                },
+                {
+                    "subreddit": "r/ClaudeAI",
+                    "pain_category": "Agent Workflow & Craft",
+                    "title": "Claude is helping me build a game.",
+                    "excerpt": "Turn-based tactical game workflow.",
+                    "score": 5152,
+                    "comments": 614,
+                    "url": "https://www.reddit.com/r/ClaudeAI/comments/1ydhog9/",
+                    "run_id": "cache-hit",
+                    "canonical_id": "reddit:1ydhog9",
+                    "dedup_status": "cached",
+                    "seen_count": 2,
+                    "cache_hit": True,
+                    "score_delta": 0,
+                    "comments_delta": 0,
+                },
+                {
+                    "subreddit": "r/mcp",
+                    "pain_category": "MCP & Tool Overhead",
+                    "title": "How do you stop MCP from burning 30k tokens?",
+                    "excerpt": "Connected 6 MCP servers.",
+                    "score": 24,
+                    "comments": 37,
+                    "url": "https://www.reddit.com/r/mcp/comments/1ycocwk/",
+                    "run_id": "01LIVE006",
+                    "canonical_id": "reddit:1ycocwk",
+                    "dedup_status": "new",
+                    "seen_count": 1,
+                    "cache_hit": False,
+                    "score_delta": 0,
+                    "comments_delta": 0,
+                },
+                {
+                    "subreddit": "r/ClaudeAI",
+                    "pain_category": "Reliability & Bug Friction",
+                    "title": "Downvoted thread regression test",
+                    "excerpt": "Score dropped slightly since prior sweep.",
+                    "score": 11,
+                    "comments": 4,
+                    "url": "https://www.reddit.com/r/ClaudeAI/comments/1neg001/",
+                    "run_id": "01LIVE007",
+                    "canonical_id": "reddit:1neg001",
+                    "dedup_status": "updated",
+                    "seen_count": 2,
+                    "cache_hit": False,
+                    "score_delta": -9,
+                    "comments_delta": 0,
+                },
+            ],
+            "drafts": {
+                "x_post": "X trend draft",
+                "xiaohongshu": "XHS trend draft",
+                "douyin_3s": "DY trend draft",
+            },
+            "runs_ledger": [
+                {
+                    "endpoint": "sft /free/tiktok/transcript",
+                    "runId": "cache-hit",
+                    "cost": "$0.0000",
+                    "cost_usd": 0.0,
+                    "status": "CACHE_HIT",
+                    "cache_hit": True,
+                },
+                {
+                    "endpoint": "sft /free/reddit/comments",
+                    "runId": "cache-hit",
+                    "cost": "$0.0000",
+                    "cost_usd": 0.0,
+                    "status": "",
+                    "cache_hit": True,
+                },
+                {
+                    "endpoint": "sft /free/youtube/search",
+                    "runId": "01LIVE001",
+                    "cost": "$0.0000",
+                    "status": "COMPLETED",
+                },
+                {
+                    "endpoint": "sft /free/tiktok/comments",
+                    "runId": "01TOUT001",
+                    "cost": "UNKNOWN",
+                    "status": "TIMEOUT",
+                },
+            ],
+        }
+
+        rendered = render_editorial_html(trend_bundle)
+        self._assert_zero_xss_and_palette_invariants(rendered)
+
+        body_only = rendered.split("</style>", 1)[-1].split("<script", 1)[0]
+        # 1. Crest cache telemetry strip
+        self.assertIn('class="crest-cache-note num" id="crest-cache-note"', body_only)
+        self.assertIn(
+            "SQLITE CACHE · RUN #2 · 2 API CALLS SAVED · 1 NEW · 2 UPDATED · 2 CACHED",
+            body_only,
+        )
+
+        # 2. SSR dedup & delta micro-badges on hooks & pains
+        for expected in (
+            '<span class="trend-chip is-new num">NEW</span>',
+            '<span class="trend-chip is-updated num">UPDATED · 2×</span>',
+            '<span class="trend-chip is-updated num">UPDATED</span>',
+            '<span class="trend-chip is-cached num">CACHED · 3×</span>',
+            '<span class="trend-chip is-cached num">CACHED · 2×</span>',
+            '<span class="delta-chip num" title="+120,000 views · +8,500 likes">+120,000 views</span>',
+            '<span class="delta-chip is-neg num">-350 views</span>',
+            '<span class="delta-chip num">+420 likes</span>',
+            '<span class="delta-chip num" title="+45 upvotes · +12 comments">+45 upvotes</span>',
+            '<span class="delta-chip is-neg num">-9 upvotes</span>',
+            'data-dedup-status="updated"',
+            'data-dedup-status="new"',
+            'data-dedup-status="cached"',
+        ):
+            self.assertIn(expected, body_only, f"Missing expected v1.3.0 badge/markup: {expected}")
+
+        # 3. Calm emerald CACHE_HIT status vs alert TIMEOUT status in run ledger
+        self.assertEqual(body_only.count('<span class="audit-status cache-hit">CACHE_HIT</span>'), 2)
+        self.assertIn('<span class="audit-status">TIMEOUT</span>', body_only)
+        self.assertIn(".audit-status.cache-hit {", rendered)
+
+        # 4. #omniviral-data JSON island carries normalized cache_summary & per-item trend metadata
+        island = json.loads(_extract_data_island(rendered))
+        self.assertEqual(island["cache_summary"]["enabled"], True)
+        self.assertEqual(island["cache_summary"]["db_name"], "omniviral_cache.sqlite")
+        self.assertEqual(island["cache_summary"]["api_calls_saved"], 2)
+        self.assertEqual(island["cache_summary"]["run_number"], 2)
+        self.assertEqual(island["viral_hooks"][0]["dedup_status"], "updated")
+        self.assertEqual(island["viral_hooks"][0]["seen_count"], 2)
+        self.assertEqual(island["viral_hooks"][0]["views_delta"], 120000)
+        self.assertEqual(island["viral_hooks"][0]["likes_delta"], 8500)
+        self.assertEqual(island["viral_hooks"][3]["views_delta"], -350)
+        self.assertEqual(island["pain_points"][0]["score_delta"], 45)
+        self.assertEqual(island["pain_points"][0]["comments_delta"], 12)
+        self.assertEqual(island["pain_points"][3]["score_delta"], -9)
+        self.assertTrue(island["runs_ledger"][0]["cache_hit"])
+        self.assertTrue(island["runs_ledger"][1]["cache_hit"])
+        self.assertEqual(island["runs_ledger"][1]["status"], "CACHE_HIT")
+
+        # 5. Pure safe DOM JS parity & search/Markdown brief wiring
+        self.assertIn("appendTrendBadges(", rendered)
+        self.assertIn("h.dedup_status", rendered)
+        self.assertIn("p.dedup_status", rendered)
+        self.assertIn("SQLite Cache", rendered)
+
+    def test_v13_absent_or_disabled_cache_stays_cleanly_hidden_and_demo_report_in_sync(self) -> None:
+        # 1. Legacy demo JSON (no cache_summary or dedup_status) renders ZERO cache strip or empty badges
+        demo_data = json.loads(DEMO_JSON.read_text(encoding="utf-8"))
+        rendered_demo = render_editorial_html(demo_data)
+        self._assert_zero_xss_and_palette_invariants(rendered_demo)
+
+        body_demo = rendered_demo.split("</style>", 1)[-1].split("<script", 1)[0]
+        self.assertNotIn("crest-cache-note", body_demo)
+        self.assertNotIn("trend-chip", body_demo)
+        self.assertNotIn("delta-chip", body_demo)
+        self.assertNotIn("audit-status cache-hit", body_demo)
+        self.assertNotIn("data-dedup-status", body_demo)
+
+        island_demo = json.loads(_extract_data_island(rendered_demo))
+        self.assertIsNone(island_demo["cache_summary"])
+
+        # 2. Checked-in examples/claude_code_live_report.html matches render_editorial_html byte-for-byte
+        demo_report_path = REPO_ROOT / "examples" / "claude_code_live_report.html"
+        self.assertEqual(
+            demo_report_path.read_text(encoding="utf-8"),
+            rendered_demo,
+            "examples/claude_code_live_report.html is out of sync with render_editorial_html(claude_code_live_demo.json)",
+        )
+
+        # 3. Explicitly disabled cache_summary (enabled=False) also stays cleanly hidden
+        disabled_bundle = dict(demo_data)
+        disabled_bundle["cache_summary"] = {
+            "enabled": False,
+            "db_name": "omniviral_cache.sqlite",
+            "api_calls_saved": 9,
+            "run_number": 5,
+        }
+        rendered_disabled = render_editorial_html(disabled_bundle)
+        self._assert_zero_xss_and_palette_invariants(rendered_disabled)
+        body_disabled = rendered_disabled.split("</style>", 1)[-1].split("<script", 1)[0]
+        self.assertNotIn("crest-cache-note", body_disabled)
+        self.assertIsNone(json.loads(_extract_data_island(rendered_disabled))["cache_summary"])
+
+    def test_v13_hostile_cache_and_trend_payloads_neutralized_and_redacted(self) -> None:
+        fake_monid = "monid" + "_" + "hostileCache987654"
+        fake_mac = "/" + "Users" + "/victim_cache/private/omniviral_cache.sqlite"
+        fake_win = "C:" + "\\Users\\" + "victim_win\\omniviral_cache.sqlite"
+        fake_abs = "/var/private_dir/hidden/my_cache.sqlite"
+
+        # Verify db_name redaction & path stripping across hostile variants
+        db_cases = [
+            ('<script>alert("db")</script>', "omniviral_cache.sqlite"),
+            ('bad.sqlite" onmouseover="alert(1)', "omniviral_cache.sqlite"),
+            (fake_mac, "omniviral_cache.sqlite"),
+            (fake_win, "omniviral_cache.sqlite"),
+            (f"{fake_monid}.sqlite", "omniviral_cache.sqlite"),
+            (fake_abs, "my_cache.sqlite"),
+        ]
+        for raw_db, expected_db in db_cases:
+            hostile_bundle = {
+                "topic": "Cache Security Audit",
+                "mode": "viral",
+                "billing_audit": {"total_cost_usd": "$0.0000", "total_calls": 2},
+                "cache_summary": {
+                    "enabled": True,
+                    "db_name": raw_db,
+                    "ttl_hours": "bad_ttl",
+                    "cache_hits": -5,
+                    "live_calls": "<script>1</script>",
+                    "api_calls_saved": "NaN",
+                    "new_items": None,
+                    "cached_items": True,
+                    "updated_items": -3,
+                    "run_number": "not-an-int",
+                },
+                "viral_hooks": [
+                    {
+                        "platform": "TikTok",
+                        "title": "Hostile dedup hook",
+                        "views": 1000,
+                        "likes": 10,
+                        "duration_sec": 30,
+                        "url": "https://www.tiktok.com/@demo/video/1",
+                        "opening_transcript": "Safe opening",
+                        "hook_mechanism": "Mech",
+                        "canonical_id": f'<img src=x onerror=alert(1)> {fake_monid} {fake_mac}',
+                        "dedup_status": '<script>alert("dedup")</script>',
+                        "seen_count": 0,
+                        "cache_hit": True,
+                        "views_delta": "not-an-int",
+                        "likes_delta": float("inf"),
+                    },
+                    {
+                        "platform": "YouTube",
+                        "title": "Proto & attribute injection dedup hook",
+                        "views": 2000,
+                        "likes": 20,
+                        "duration_sec": 60,
+                        "url": "https://www.youtube.com/watch?v=demoVid0009",
+                        "opening_transcript": "Safe opening 2",
+                        "hook_mechanism": "Mech 2",
+                        "canonical_id": "__proto__",
+                        "dedup_status": 'new" onclick="alert(1)',
+                        "seen_count": -10,
+                        "views_delta": True,
+                        "likes_delta": "<svg/onload=alert(1)>",
+                    },
+                ],
+                "pain_points": [
+                    {
+                        "subreddit": "r/ClaudeAI",
+                        "title": "Hostile pain item",
+                        "excerpt": "Testing hostile pain deltas",
+                        "score": 15,
+                        "comments": 3,
+                        "url": "https://www.reddit.com/r/ClaudeAI/comments/abc123/",
+                        "canonical_id": f"{fake_win} </script><script>pwn()</script>",
+                        "dedup_status": "UNKNOWN_STATE",
+                        "seen_count": "<script>bad</script>",
+                        "score_delta": "bad_score",
+                        "comments_delta": float("nan"),
+                    }
+                ],
+                "drafts": {"x_post": "X", "xiaohongshu": "XHS", "douyin_3s": "DY"},
+                "runs_ledger": [
+                    {
+                        "endpoint": "sft /free/tiktok/transcript",
+                        "runId": f"cache-hit {fake_monid}",
+                        "cost": "$0.0000",
+                        "status": "<script>evil()</script>",
+                        "cache_hit": True,
+                    }
+                ],
+            }
+            html_out = render_editorial_html(hostile_bundle)
+            self._assert_zero_xss_and_palette_invariants(html_out)
+
+            # Strictly zero raw XSS payloads, secrets, or local path segments leaked
+            for forbidden in (
+                '<script>alert("db")</script>',
+                '<script>alert("dedup")</script>',
+                "<script>pwn()</script>",
+                "<script>evil()</script>",
+                "<img src=x onerror=alert(1)>",
+                "<svg/onload=alert(1)>",
+                "victim_cache",
+                "victim_win",
+                "private_dir",
+                fake_monid,
+            ):
+                self.assertNotIn(forbidden, html_out)
+
+            island = json.loads(_extract_data_island(html_out))
+            self.assertEqual(island["cache_summary"]["db_name"], expected_db)
+            self.assertEqual(island["cache_summary"]["ttl_hours"], 168)
+            self.assertEqual(island["cache_summary"]["api_calls_saved"], 0)
+            self.assertEqual(island["cache_summary"]["run_number"], 0)
+
+            # Unknown/hostile dedup_status ignored, seen_count clamped >= 1, malformed deltas -> 0
+            for hk in island["viral_hooks"]:
+                self.assertEqual(hk["dedup_status"], "")
+                self.assertEqual(hk["seen_count"], 1)
+                self.assertEqual(hk["views_delta"], 0)
+                self.assertEqual(hk["likes_delta"], 0)
+            pn = island["pain_points"][0]
+            self.assertEqual(pn["dedup_status"], "")
+            self.assertEqual(pn["seen_count"], 1)
+            self.assertEqual(pn["score_delta"], 0)
+            self.assertEqual(pn["comments_delta"], 0)
+
+            # No empty or injected trend/delta chips in rendered body markup
+            body_out = html_out.split("</style>", 1)[-1].split("<script", 1)[0]
+            self.assertNotIn("trend-chip", body_out)
+            self.assertNotIn("delta-chip", body_out)
+            # Cache-hit ledger entry normalized cleanly to calm CACHE_HIT badge
+            self.assertIn('<span class="audit-status cache-hit">CACHE_HIT</span>', body_out)
+
 
 if __name__ == "__main__":
     unittest.main()

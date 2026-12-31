@@ -2,12 +2,14 @@
 
 Newsroom Broadsheet (Light) & Midnight Wire Desk (Dark) design system with 100% Zero-XSS
 pure safe DOM architecture, 4-axis interactive filtering, collapsible spoken transcripts,
-Double-Bezel 3-platform Draft Studio, viewport-fixed FloatingToast, and full v1.0 legacy JSON compat.
+Double-Bezel 3-platform Draft Studio, viewport-fixed FloatingToast, additive SQLite cache &
+trend-delta telemetry badges (v1.3.0), and full v1.0/v1.2 legacy JSON backwards compatibility.
 """
 from __future__ import annotations
 
 import html
 import json
+import math
 import re
 from typing import Any
 
@@ -37,6 +39,128 @@ _HOOK_TYPE_LABELS: dict[str, str] = {
     "live_demo": "实操对话代入",
     "direct_value": "痛点直给",
 }
+
+_VALID_DEDUP_STATUSES: frozenset[str] = frozenset({"new", "updated", "cached"})
+_SAFE_DB_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+
+
+def _normalize_dedup_status(value: object) -> str:
+    """Strictly normalize dedup_status to the allowed whitelist; ignore unknown/hostile values."""
+    if not isinstance(value, str):
+        return ""
+    cleaned = value.strip().lower()
+    return cleaned if cleaned in _VALID_DEDUP_STATUSES else ""
+
+
+def _sanitize_db_name(value: object) -> str:
+    """Return a safe, redacted filename-only SQLite DB name (never exposing local paths or HTML)."""
+    if not isinstance(value, str):
+        return "omniviral_cache.sqlite"
+    redacted = _clean_text(value)
+    if not redacted or "[REDACTED" in redacted:
+        return "omniviral_cache.sqlite"
+    if any(ch in redacted for ch in ("<", ">", '"', "'", "=", ";", "`", "\n", "\r", "\t")):
+        return "omniviral_cache.sqlite"
+    parts = [seg for seg in re.split(r"[/\\]+", redacted) if seg and seg not in (".", "..")]
+    if not parts:
+        return "omniviral_cache.sqlite"
+    basename = parts[-1].strip()
+    if not _SAFE_DB_NAME_RE.fullmatch(basename):
+        return "omniviral_cache.sqlite"
+    return basename
+
+
+def _safe_ttl_hours(value: object, default: int = 168) -> int | float:
+    """Safely parse a non-negative finite TTL in hours."""
+    if value is None or isinstance(value, bool):
+        return default
+    if isinstance(value, int):
+        return max(0, value)
+    if isinstance(value, float):
+        if not math.isfinite(value) or value < 0:
+            return default
+        return int(value) if value.is_integer() else round(value, 2)
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if not cleaned:
+            return default
+        try:
+            fval = float(cleaned)
+        except ValueError:
+            return default
+        if not math.isfinite(fval) or fval < 0:
+            return default
+        return int(fval) if fval.is_integer() else round(fval, 2)
+    return default
+
+
+def _format_signed_delta(delta: int, unit: str) -> str:
+    sign = "+" if delta > 0 else "-"
+    return f"{sign}{abs(delta):,} {unit}"
+
+
+def _render_crest_cache_note(cs: dict[str, Any] | None) -> str:
+    """Render the compact archival SQLite cache telemetry strip inside .artifact-crest when enabled."""
+    if not cs or not cs.get("enabled"):
+        return ""
+    saved = cs["api_calls_saved"]
+    saved_label = f"{saved:,} API {'CALL' if saved == 1 else 'CALLS'} SAVED"
+    parts: list[str] = ["SQLITE CACHE"]
+    if cs["run_number"] > 0:
+        parts.append(f"RUN #{cs['run_number']:,}")
+    parts.append(saved_label)
+    parts.append(f"{cs['new_items']:,} NEW")
+    parts.append(f"{cs['updated_items']:,} UPDATED")
+    parts.append(f"{cs['cached_items']:,} CACHED")
+    summary_text = " · ".join(parts)
+    title_attr = _esc(f"{cs['db_name']} · TTL {cs['ttl_hours']}h")
+    return (
+        f'<div class="crest-cache-note num" id="crest-cache-note" title="{title_attr}">'
+        f'<span class="cache-note-dot" aria-hidden="true"></span>'
+        f'<span class="cache-note-text">{_esc(summary_text)}</span>'
+        f"</div>"
+    )
+
+
+def _render_trend_badges_html(
+    *,
+    dedup_status: str,
+    seen_count: int,
+    primary_delta: int,
+    primary_unit: str,
+    secondary_delta: int = 0,
+    secondary_unit: str = "",
+) -> str:
+    """Render archival dedup & non-zero engagement delta micro-badges for SSR parity."""
+    badges: list[str] = []
+    if dedup_status == "new":
+        badges.append('<span class="trend-chip is-new num">NEW</span>')
+    elif dedup_status == "updated":
+        label = f"UPDATED · {seen_count:,}×" if seen_count > 1 else "UPDATED"
+        badges.append(f'<span class="trend-chip is-updated num">{_esc(label)}</span>')
+    elif dedup_status == "cached":
+        label = f"CACHED · {seen_count:,}×" if seen_count > 1 else "CACHED"
+        badges.append(f'<span class="trend-chip is-cached num">{_esc(label)}</span>')
+
+    delta_val = 0
+    delta_unit = ""
+    if primary_delta != 0:
+        delta_val = primary_delta
+        delta_unit = primary_unit
+    elif secondary_delta != 0 and secondary_unit:
+        delta_val = secondary_delta
+        delta_unit = secondary_unit
+
+    if delta_val != 0:
+        cls = "delta-chip num" if delta_val > 0 else "delta-chip is-neg num"
+        text = _format_signed_delta(delta_val, delta_unit)
+        title_attr = ""
+        if primary_delta != 0 and secondary_delta != 0 and secondary_unit:
+            sec_text = _format_signed_delta(secondary_delta, secondary_unit)
+            title_attr = f' title="{_esc(text)} · {_esc(sec_text)}"'
+        badges.append(f'<span class="{cls}"{title_attr}>{_esc(text)}</span>')
+
+    return "".join(badges)
 
 
 def _esc(value: object) -> str:
@@ -118,6 +242,25 @@ def _normalize_dashboard_data(data: Any) -> dict[str, Any]:
         "pro_enabled": pro_enabled,
     }
 
+    cache_raw = safe_data.get("cache_summary")
+    cache_summary: dict[str, Any] | None = None
+    if isinstance(cache_raw, dict) and bool(cache_raw.get("enabled", False)):
+        cache_hits = max(0, safe_int(cache_raw.get("cache_hits", 0)))
+        live_calls = max(0, safe_int(cache_raw.get("live_calls", 0)))
+        api_calls_saved = max(0, safe_int(cache_raw.get("api_calls_saved", cache_hits)))
+        cache_summary = {
+            "enabled": True,
+            "db_name": _sanitize_db_name(cache_raw.get("db_name")),
+            "ttl_hours": _safe_ttl_hours(cache_raw.get("ttl_hours", 168)),
+            "cache_hits": cache_hits,
+            "live_calls": live_calls,
+            "api_calls_saved": api_calls_saved,
+            "new_items": max(0, safe_int(cache_raw.get("new_items", 0))),
+            "cached_items": max(0, safe_int(cache_raw.get("cached_items", 0))),
+            "updated_items": max(0, safe_int(cache_raw.get("updated_items", 0))),
+            "run_number": max(0, safe_int(cache_raw.get("run_number", 0))),
+        }
+
     raw_hooks = safe_data.get("viral_hooks") if isinstance(safe_data.get("viral_hooks"), list) else []
     viral_hooks: list[dict[str, Any]] = []
     for idx, h in enumerate(raw_hooks, 1):
@@ -143,6 +286,12 @@ def _normalize_dashboard_data(data: Any) -> dict[str, Any]:
             if not hook_mech:
                 hook_mech = inferred_mech
         run_id = _clean_text(h.get("run_id") or "")
+        canonical_id = _clean_text(h.get("canonical_id") or "")[:120]
+        dedup_status = _normalize_dedup_status(h.get("dedup_status"))
+        seen_count = max(1, safe_int(h.get("seen_count", 1), default=1))
+        cache_hit = bool(h.get("cache_hit", False))
+        views_delta = safe_int(h.get("views_delta", 0))
+        likes_delta = safe_int(h.get("likes_delta", 0))
         viral_hooks.append(
             {
                 "id": f"hook-{idx}",
@@ -162,6 +311,12 @@ def _normalize_dashboard_data(data: Any) -> dict[str, Any]:
                 "hook_type": hook_type,
                 "hook_mechanism": hook_mech,
                 "run_id": run_id,
+                "canonical_id": canonical_id,
+                "dedup_status": dedup_status,
+                "seen_count": seen_count,
+                "cache_hit": cache_hit,
+                "views_delta": views_delta,
+                "likes_delta": likes_delta,
             }
         )
 
@@ -174,6 +329,12 @@ def _normalize_dashboard_data(data: Any) -> dict[str, Any]:
         title = _clean_text(p.get("title") or "")
         excerpt = _clean_text(p.get("excerpt") or "")
         pain_category = _clean_text(p.get("pain_category") or "") or classify_pain_category(title, excerpt, subreddit)
+        canonical_id = _clean_text(p.get("canonical_id") or "")[:120]
+        dedup_status = _normalize_dedup_status(p.get("dedup_status"))
+        seen_count = max(1, safe_int(p.get("seen_count", 1), default=1))
+        cache_hit = bool(p.get("cache_hit", False))
+        score_delta = safe_int(p.get("score_delta", 0))
+        comments_delta = safe_int(p.get("comments_delta", 0))
         pain_points.append(
             {
                 "id": f"pain-{idx}",
@@ -188,6 +349,12 @@ def _normalize_dashboard_data(data: Any) -> dict[str, Any]:
                 "comments": max(0, safe_int(p.get("comments", 0))),
                 "url": sanitize_url(p.get("url")),
                 "run_id": _clean_text(p.get("run_id") or ""),
+                "canonical_id": canonical_id,
+                "dedup_status": dedup_status,
+                "seen_count": seen_count,
+                "cache_hit": cache_hit,
+                "score_delta": score_delta,
+                "comments_delta": comments_delta,
             }
         )
 
@@ -313,12 +480,16 @@ def _normalize_dashboard_data(data: Any) -> dict[str, Any]:
             continue
         cost_str = _clean_text(r.get("cost") or "UNKNOWN") or "UNKNOWN"
         status_str = _clean_text(r.get("status") or "")
+        is_cache_hit = bool(r.get("cache_hit", False)) or (status_str.upper() == "CACHE_HIT")
+        if is_cache_hit:
+            status_str = "CACHE_HIT"
         runs_ledger.append(
             {
                 "endpoint": _clean_text(r.get("endpoint") or ""),
                 "runId": _clean_text(r.get("runId") or r.get("run_id") or ""),
                 "cost": cost_str,
                 "status": status_str,
+                "cache_hit": is_cache_hit,
                 "cost_anomaly": bool(r.get("cost_anomaly", False)),
             }
         )
@@ -342,11 +513,12 @@ def _normalize_dashboard_data(data: Any) -> dict[str, Any]:
             failures.append({"endpoint": "", "status": "ERROR", "detail": _clean_text(f), "run_id": ""})
 
     return {
-        "schema_version": _clean_text(safe_data.get("schema_version") or "1.2.0"),
+        "schema_version": _clean_text(safe_data.get("schema_version") or "1.3.0"),
         "topic": topic,
         "mode": mode,
         "generated_at": generated_at,
         "billing_audit": billing_audit,
+        "cache_summary": cache_summary,
         "viral_hooks": viral_hooks,
         "pain_points": pain_points,
         "truth_matrix": truth_matrix,
@@ -599,12 +771,21 @@ def _render_hook_card(h: dict[str, Any]) -> str:
     )
     run_id_short = h["run_id"][:16] if h["run_id"] else "n/a"
     ht_label = _HOOK_TYPE_LABELS.get(h["hook_type"], h["hook_type"])
+    trend_badges = _render_trend_badges_html(
+        dedup_status=h["dedup_status"],
+        seen_count=h["seen_count"],
+        primary_delta=h["views_delta"],
+        primary_unit="views",
+        secondary_delta=h["likes_delta"],
+        secondary_unit="likes",
+    )
+    dedup_attr = f' data-dedup-status="{_esc(h["dedup_status"])}"' if h["dedup_status"] else ""
     return f"""
-    <article class="ledger-row signal-card" data-signal-type="hook" data-platform="{_esc(h['platform_key'])}" data-hook-type="{_esc(h['hook_type'])}">
+    <article class="ledger-row signal-card" data-signal-type="hook" data-platform="{_esc(h['platform_key'])}" data-hook-type="{_esc(h['hook_type'])}"{dedup_attr}>
       <div class="row-meta">
         <div class="meta-left">
           <span class="eyebrow-tag">{_esc(h['platform'])} · <span class="num">#{h['index']:02d}</span></span>
-          <span class="meta-pill num" title="{_esc(ht_label)}">{_esc(h['hook_type'])}</span>
+          <span class="meta-pill num" title="{_esc(ht_label)}">{_esc(h['hook_type'])}</span>{trend_badges}
         </div>
         <span class="num-stat num">{views} views · {likes} likes · {_esc(h['duration_str'])}</span>
       </div>
@@ -654,12 +835,21 @@ def _render_pain_card(p: dict[str, Any]) -> str:
         if p["run_id"]
         else ""
     )
+    trend_badges = _render_trend_badges_html(
+        dedup_status=p["dedup_status"],
+        seen_count=p["seen_count"],
+        primary_delta=p["score_delta"],
+        primary_unit="upvotes",
+        secondary_delta=p["comments_delta"],
+        secondary_unit="comments",
+    )
+    dedup_attr = f' data-dedup-status="{_esc(p["dedup_status"])}"' if p["dedup_status"] else ""
     return f"""
-    <article class="ledger-row signal-card" data-signal-type="pain" data-platform="reddit" data-subreddit="{_esc(p['subreddit'])}" data-category="{_esc(p['pain_category'])}">
+    <article class="ledger-row signal-card" data-signal-type="pain" data-platform="reddit" data-subreddit="{_esc(p['subreddit'])}" data-category="{_esc(p['pain_category'])}"{dedup_attr}>
       <div class="row-meta">
         <div class="meta-left">
           <span class="eyebrow-tag">{_esc(p['subreddit'])}</span>
-          <span class="meta-pill">{_esc(p['pain_category'])}</span>
+          <span class="meta-pill">{_esc(p['pain_category'])}</span>{trend_badges}
         </div>
         <span class="num-stat num">{score} upvotes · {comms} comments</span>
       </div>
@@ -760,7 +950,12 @@ def render_editorial_html(data: dict[str, Any]) -> str:
     runs_rows: list[str] = []
     for r in model["runs_ledger"]:
         st = r["status"]
-        st_badge = f'<span class="audit-status">{_esc(st)}</span>' if st and st != "COMPLETED" else ""
+        if r["cache_hit"]:
+            st_badge = '<span class="audit-status cache-hit">CACHE_HIT</span>'
+        elif st and st != "COMPLETED":
+            st_badge = f'<span class="audit-status">{_esc(st)}</span>'
+        else:
+            st_badge = ""
         cost_cls = "audit-cost num signal" if (r["cost_anomaly"] or (r["cost"] not in ("$0.0000", "$0.00"))) else "audit-cost num"
         runs_rows.append(
             f"""
@@ -773,6 +968,7 @@ def render_editorial_html(data: dict[str, Any]) -> str:
         )
     runs_inner = "".join(runs_rows) or '<div class="empty-state">暂无接口调用记录。</div>'
 
+    cache_note_html = _render_crest_cache_note(model["cache_summary"])
     facets_html = _render_filter_facets(counts)
     data_island_json = _safe_json_for_script(model)
 
@@ -998,6 +1194,32 @@ def render_editorial_html(data: dict[str, Any]) -> str:
   }}
   .metric-val.zero {{ color: var(--accent); }}
   .metric-val.alert {{ color: var(--signal); }}
+  .crest-cache-note {{
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+    font-size: 10.5px;
+    font-weight: 650;
+    letter-spacing: 0.08em;
+    color: var(--ink-3);
+    line-height: 1.45;
+    min-width: 0;
+  }}
+  .cache-note-dot {{
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    flex-shrink: 0;
+    margin-top: 4.5px;
+  }}
+  .cache-note-text {{
+    min-width: 0;
+    flex: 1;
+    overflow-wrap: anywhere;
+  }}
 
   /* Buttons & Segmented Controls */
   .btn-primary {{
@@ -1319,6 +1541,44 @@ def render_editorial_html(data: dict[str, Any]) -> str:
     padding: 1px 7px;
     max-width: 100%;
     overflow-wrap: anywhere;
+  }}
+  .trend-chip, .delta-chip {{
+    display: inline-flex;
+    align-items: center;
+    font-size: 10.5px;
+    font-weight: 700;
+    line-height: 1.35;
+    padding: 2px 7px;
+    border-radius: 6px;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }}
+  .trend-chip {{
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }}
+  .trend-chip.is-new {{
+    color: var(--accent);
+    background: var(--accent-soft);
+  }}
+  .trend-chip.is-updated {{
+    color: var(--blue-truth);
+    background: var(--blue-truth-soft);
+  }}
+  .trend-chip.is-cached {{
+    color: var(--ink-2);
+    background: var(--bg-sunk);
+    border: 1px solid var(--line);
+  }}
+  .delta-chip {{
+    letter-spacing: 0.01em;
+    color: var(--accent);
+    background: var(--accent-soft);
+  }}
+  .delta-chip.is-neg {{
+    color: var(--ink-2);
+    background: var(--bg-sunk);
+    border: 1px solid var(--line);
   }}
   .num-stat {{
     font-size: 12px;
@@ -1656,6 +1916,10 @@ def render_editorial_html(data: dict[str, Any]) -> str:
     padding: 2px 6px;
     border-radius: 6px;
   }}
+  .audit-status.cache-hit {{
+    color: var(--accent);
+    background: var(--accent-soft);
+  }}
   .audit-cost {{
     color: var(--ink-2);
     font-weight: 700;
@@ -1843,6 +2107,7 @@ def render_editorial_html(data: dict[str, Any]) -> str:
             <span class="metric-val num">{gen_at_esc}</span>
           </div>
         </div>
+        {cache_note_html}
       </section>
     </header>
 
@@ -1960,6 +2225,7 @@ def render_editorial_html(data: dict[str, Any]) -> str:
       mode: 'viral',
       generated_at: '',
       billing_audit: {{}},
+      cache_summary: null,
       viral_hooks: [],
       pain_points: [],
       truth_matrix: null,
@@ -2008,6 +2274,60 @@ def render_editorial_html(data: dict[str, Any]) -> str:
       var v = Number(n);
       if (!isFinite(v) || v < 0) v = 0;
       return Math.floor(v).toLocaleString('en-US');
+    }}
+
+    function formatSignedDelta(delta, unit) {{
+      var v = Number(delta);
+      if (!isFinite(v) || v === 0) return '';
+      var mag = Math.floor(Math.abs(v));
+      if (mag === 0) return '';
+      var sign = v > 0 ? '+' : '-';
+      return sign + mag.toLocaleString('en-US') + ' ' + unit;
+    }}
+
+    function appendTrendBadges(container, item, primaryKey, primaryUnit, secondaryKey, secondaryUnit) {{
+      var st = typeof item.dedup_status === 'string' ? item.dedup_status : '';
+      var seen = Number(item.seen_count);
+      if (!isFinite(seen) || seen < 1) seen = 1;
+      seen = Math.floor(seen);
+
+      if (st === 'new') {{
+        container.appendChild(el('span', 'trend-chip is-new num', 'NEW'));
+      }} else if (st === 'updated') {{
+        var uLbl = seen > 1 ? ('UPDATED · ' + formatNum(seen) + '×') : 'UPDATED';
+        container.appendChild(el('span', 'trend-chip is-updated num', uLbl));
+      }} else if (st === 'cached') {{
+        var cLbl = seen > 1 ? ('CACHED · ' + formatNum(seen) + '×') : 'CACHED';
+        container.appendChild(el('span', 'trend-chip is-cached num', cLbl));
+      }}
+
+      var pRaw = Number(item[primaryKey]);
+      var pDelta = isFinite(pRaw) ? (pRaw < 0 ? Math.ceil(pRaw) : Math.floor(pRaw)) : 0;
+      var sRaw = secondaryKey ? Number(item[secondaryKey]) : 0;
+      var sDelta = isFinite(sRaw) ? (sRaw < 0 ? Math.ceil(sRaw) : Math.floor(sRaw)) : 0;
+
+      var dVal = 0;
+      var dUnit = '';
+      if (pDelta !== 0) {{
+        dVal = pDelta;
+        dUnit = primaryUnit;
+      }} else if (sDelta !== 0 && secondaryUnit) {{
+        dVal = sDelta;
+        dUnit = secondaryUnit;
+      }}
+
+      if (dVal !== 0) {{
+        var dCls = dVal > 0 ? 'delta-chip num' : 'delta-chip is-neg num';
+        var dText = formatSignedDelta(dVal, dUnit);
+        if (dText) {{
+          var dNode = el('span', dCls, dText);
+          if (pDelta !== 0 && sDelta !== 0 && secondaryUnit) {{
+            var secText = formatSignedDelta(sDelta, secondaryUnit);
+            if (secText) dNode.setAttribute('title', dText + ' · ' + secText);
+          }}
+          container.appendChild(dNode);
+        }}
+      }}
     }}
 
     function pad2(n) {{
@@ -2102,6 +2422,15 @@ def render_editorial_html(data: dict[str, Any]) -> str:
       lines.push('- **Net Cost**: ' + (audit.total_cost_usd || '$0.0000') + ' (' + String(audit.total_calls || 0) + ' calls)');
       lines.push('- **Wallet Audit**: ' + (audit.balance_before || '$5.00 USD') + ' -> ' + (audit.balance_after || '$5.00 USD'));
       if (MODEL.generated_at) lines.push('- **Generated**: ' + MODEL.generated_at);
+      if (MODEL.cache_summary && MODEL.cache_summary.enabled) {{
+        var cs = MODEL.cache_summary;
+        var csParts = [];
+        if (cs.run_number > 0) csParts.push('Run #' + formatNum(cs.run_number));
+        csParts.push(formatNum(cs.api_calls_saved) + ' API ' + (cs.api_calls_saved === 1 ? 'call' : 'calls') + ' saved');
+        csParts.push(formatNum(cs.new_items) + ' new / ' + formatNum(cs.updated_items) + ' updated / ' + formatNum(cs.cached_items) + ' cached');
+        if (cs.db_name) csParts.push(cs.db_name);
+        lines.push('- **SQLite Cache**: ' + csParts.join(' · '));
+      }}
       lines.push('');
 
       if (MODEL.truth_matrix) {{
@@ -2134,8 +2463,18 @@ def render_editorial_html(data: dict[str, Any]) -> str:
         lines.push('## Spoken Viral Hooks ($0.00)');
         for (var h = 0; h < hooks.length; h++) {{
           var hk = hooks[h];
+          var hkTrend = [];
+          if (hk.dedup_status) {{
+            var hkSt = hk.dedup_status.toUpperCase();
+            if (hk.dedup_status !== 'new' && hk.seen_count > 1) hkSt += ' ' + formatNum(hk.seen_count) + '×';
+            hkTrend.push(hkSt);
+          }}
+          if (hk.views_delta) hkTrend.push(formatSignedDelta(hk.views_delta, 'views'));
+          if (hk.likes_delta) hkTrend.push(formatSignedDelta(hk.likes_delta, 'likes'));
+          var hkStats = formatNum(hk.views) + ' views · ' + formatNum(hk.likes) + ' likes · ' + (hk.duration_str || '0s');
+          if (hkTrend.length > 0) hkStats += ' [' + hkTrend.join(' · ') + ']';
           lines.push('### ' + String(h + 1) + '. [' + hk.platform + ' · ' + hk.hook_type + '] ' + hk.title);
-          lines.push('- Stats: ' + formatNum(hk.views) + ' views · ' + formatNum(hk.likes) + ' likes · ' + (hk.duration_str || '0s'));
+          lines.push('- Stats: ' + hkStats);
           lines.push('- Source: ' + safeHttpUrl(hk.url));
           lines.push('- Opening Transcript: "' + (hk.opening_transcript || '') + '"');
           if (hk.core_skeleton) lines.push('- Core Skeleton: ' + hk.core_skeleton);
@@ -2149,7 +2488,16 @@ def render_editorial_html(data: dict[str, Any]) -> str:
         lines.push('## Verified Reddit Pain Points ($0.00)');
         for (var p = 0; p < pains.length; p++) {{
           var pn = pains[p];
-          lines.push('- [' + pn.subreddit + ' · ' + pn.pain_category + '] **' + pn.title + '** (' + formatNum(pn.score) + ' upvotes, ' + formatNum(pn.comments) + ' comments)');
+          var pnTrend = [];
+          if (pn.dedup_status) {{
+            var pnSt = pn.dedup_status.toUpperCase();
+            if (pn.dedup_status !== 'new' && pn.seen_count > 1) pnSt += ' ' + formatNum(pn.seen_count) + '×';
+            pnTrend.push(pnSt);
+          }}
+          if (pn.score_delta) pnTrend.push(formatSignedDelta(pn.score_delta, 'upvotes'));
+          if (pn.comments_delta) pnTrend.push(formatSignedDelta(pn.comments_delta, 'comments'));
+          var pnSuffix = pnTrend.length > 0 ? ' [' + pnTrend.join(' · ') + ']' : '';
+          lines.push('- [' + pn.subreddit + ' · ' + pn.pain_category + '] **' + pn.title + '** (' + formatNum(pn.score) + ' upvotes, ' + formatNum(pn.comments) + ' comments)' + pnSuffix);
           if (pn.excerpt) lines.push('  - ' + pn.excerpt);
           lines.push('  - Source: ' + safeHttpUrl(pn.url));
         }}
@@ -2181,7 +2529,8 @@ def render_editorial_html(data: dict[str, Any]) -> str:
       if (state.hookType !== 'all' && h.hook_type !== state.hookType) return false;
       return matchesQuery([
         h.platform, h.title, h.author, h.opening_transcript, h.core_skeleton,
-        h.full_transcript, h.hook_type, h.hook_mechanism, h.run_id
+        h.full_transcript, h.hook_type, h.hook_mechanism, h.run_id,
+        h.dedup_status, h.canonical_id
       ], state.query);
     }}
 
@@ -2191,7 +2540,8 @@ def render_editorial_html(data: dict[str, Any]) -> str:
       if (state.category !== 'all' && p.pain_category !== state.category) return false;
       if (state.subreddit !== 'all' && p.subreddit !== state.subreddit) return false;
       return matchesQuery([
-        p.subreddit, p.pain_category, p.title, p.excerpt, p.run_id
+        p.subreddit, p.pain_category, p.title, p.excerpt, p.run_id,
+        p.dedup_status, p.canonical_id
       ], state.query);
     }}
 
@@ -2225,6 +2575,7 @@ def render_editorial_html(data: dict[str, Any]) -> str:
       card.setAttribute('data-signal-type', 'hook');
       card.setAttribute('data-platform', h.platform_key || '');
       card.setAttribute('data-hook-type', h.hook_type || '');
+      if (h.dedup_status) card.setAttribute('data-dedup-status', h.dedup_status);
 
       var meta = el('div', 'row-meta');
       var metaLeft = el('div', 'meta-left');
@@ -2233,6 +2584,7 @@ def render_editorial_html(data: dict[str, Any]) -> str:
       tag.appendChild(el('span', 'num', '#' + pad2(h.index || (idx + 1))));
       metaLeft.appendChild(tag);
       metaLeft.appendChild(el('span', 'meta-pill num', h.hook_type || 'direct_value'));
+      appendTrendBadges(metaLeft, h, 'views_delta', 'views', 'likes_delta', 'likes');
       meta.appendChild(metaLeft);
 
       var stats = formatNum(h.views) + ' views · ' + formatNum(h.likes) + ' likes · ' + (h.duration_str || '0s');
@@ -2306,11 +2658,13 @@ def render_editorial_html(data: dict[str, Any]) -> str:
       card.setAttribute('data-platform', 'reddit');
       card.setAttribute('data-subreddit', p.subreddit || '');
       card.setAttribute('data-category', p.pain_category || '');
+      if (p.dedup_status) card.setAttribute('data-dedup-status', p.dedup_status);
 
       var meta = el('div', 'row-meta');
       var metaLeft = el('div', 'meta-left');
       metaLeft.appendChild(el('span', 'eyebrow-tag', p.subreddit || 'r/AI'));
       metaLeft.appendChild(el('span', 'meta-pill', p.pain_category || 'Community Friction'));
+      appendTrendBadges(metaLeft, p, 'score_delta', 'upvotes', 'comments_delta', 'comments');
       meta.appendChild(metaLeft);
       meta.appendChild(el('span', 'num-stat num', formatNum(p.score) + ' upvotes · ' + formatNum(p.comments) + ' comments'));
       card.appendChild(meta);
