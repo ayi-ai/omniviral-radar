@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .cache import DEFAULT_CACHE_TTL_HOURS, OmniViralCache, canonical_item_id
 from .client import (
     MonidClient,
     format_cost_usd,
@@ -27,7 +28,7 @@ from .synthesis import (
     synthesize_truth_matrix,
 )
 
-SCHEMA_VERSION = "1.2.0"
+SCHEMA_VERSION = "1.3.0"
 _NOISE_TAG_RE = re.compile(
     r"\[(?:music|applause|laughter|silence|cheering|inaudible|sound|noise|bgm)\]|"
     r"\((?:music|applause|laughter|silence)\)|♪|♫",
@@ -219,6 +220,7 @@ class ModeSweepData:
     comments_evidence: list[dict[str, Any]] = field(default_factory=list)
     mode_insights: dict[str, Any] = field(default_factory=dict)
     free_platforms: list[str] = field(default_factory=lambda: ["Reddit", "TikTok", "YouTube"])
+    comments_by_source: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def _fetch_tiktok_hooks(
@@ -227,6 +229,9 @@ def _fetch_tiktok_hooks(
     raw_dir: Path,
     *,
     max_hooks: int = 2,
+    cache: OmniViralCache | None = None,
+    cache_ttl_hours: float = DEFAULT_CACHE_TTL_HOURS,
+    refresh_cache: bool = False,
 ) -> list[dict[str, Any]]:
     hooks: list[dict[str, Any]] = []
     search_res = client.call_free_endpoint(
@@ -246,21 +251,37 @@ def _fetch_tiktok_hooks(
         v_url = str(vid.get("url") or vid.get("id") or "").strip()
         if not v_url:
             continue
-        tr_res = client.call_free_endpoint(
-            "/free/tiktok/transcript",
-            {"video": v_url},
-            raw_dir,
-            f"02_tk_tr_{idx}",
+
+        cached_tr = (
+            cache.get_fresh_transcript("TikTok", v_url, ttl_hours=cache_ttl_hours, refresh=refresh_cache)
+            if cache is not None
+            else None
         )
-        if tr_res.status == "NOT_FOUND_404":
-            client.add_warning(f"TikTok candidate #{idx} returned 404 ($0.0000); skipped to next candidate.")
-            continue
-        if tr_res.status != "COMPLETED":
-            continue
-        opening, skeleton, full_txt = extract_transcript_parts(tr_res.payload)
-        if not opening:
-            client.add_warning(f"TikTok candidate #{idx} had empty or music-only transcript; skipped.")
-            continue
+        if cached_tr is not None:
+            client.record_cache_hit(provider="sft", endpoint="/free/tiktok/transcript")
+            opening = cached_tr["opening_transcript"]
+            skeleton = cached_tr["core_skeleton"]
+            full_txt = cached_tr["full_transcript"]
+            run_id = cached_tr.get("last_run_id") or "cache-hit"
+            from_cache = True
+        else:
+            tr_res = client.call_free_endpoint(
+                "/free/tiktok/transcript",
+                {"video": v_url},
+                raw_dir,
+                f"02_tk_tr_{idx}",
+            )
+            if tr_res.status == "NOT_FOUND_404":
+                client.add_warning(f"TikTok candidate #{idx} returned 404 ($0.0000); skipped to next candidate.")
+                continue
+            if tr_res.status != "COMPLETED":
+                continue
+            opening, skeleton, full_txt = extract_transcript_parts(tr_res.payload)
+            if not opening:
+                client.add_warning(f"TikTok candidate #{idx} had empty or music-only transcript; skipped.")
+                continue
+            run_id = tr_res.run_id
+            from_cache = False
 
         title = str(vid.get("text") or vid.get("title") or topic).strip()[:120]
         author_obj = vid.get("author")
@@ -270,23 +291,24 @@ def _fetch_tiktok_hooks(
         likes = safe_int(vid.get("likes"))
         dur = safe_int(vid.get("durationSeconds") if vid.get("durationSeconds") is not None else vid.get("duration"))
         hook_type, hook_mech = classify_hook_mechanism(opening, title=title, views=views, duration_sec=dur)
-        hooks.append(
-            {
-                "platform": "TikTok",
-                "title": title,
-                "author": handle if handle.startswith("@") else f"@{handle}",
-                "views": views,
-                "likes": likes,
-                "duration_sec": dur,
-                "url": sanitize_url(v_url),
-                "opening_transcript": opening,
-                "core_skeleton": skeleton,
-                "full_transcript": full_txt,
-                "hook_type": hook_type,
-                "hook_mechanism": hook_mech,
-                "run_id": tr_res.run_id,
-            }
-        )
+        hook_item: dict[str, Any] = {
+            "platform": "TikTok",
+            "title": title,
+            "author": handle if handle.startswith("@") else f"@{handle}",
+            "views": views,
+            "likes": likes,
+            "duration_sec": dur,
+            "url": sanitize_url(v_url),
+            "opening_transcript": opening,
+            "core_skeleton": skeleton,
+            "full_transcript": full_txt,
+            "hook_type": hook_type,
+            "hook_mechanism": hook_mech,
+            "run_id": run_id,
+        }
+        if cache is not None:
+            hook_item["cache_hit"] = from_cache
+        hooks.append(hook_item)
     return hooks
 
 
@@ -301,6 +323,9 @@ def _fetch_youtube_hooks(
     max_hooks: int = 2,
     max_candidates: int = 4,
     team: str | None = None,
+    cache: OmniViralCache | None = None,
+    cache_ttl_hours: float = DEFAULT_CACHE_TTL_HOURS,
+    refresh_cache: bool = False,
 ) -> list[dict[str, Any]]:
     hooks: list[dict[str, Any]] = []
     search_res = client.call_free_endpoint(
@@ -320,21 +345,37 @@ def _fetch_youtube_hooks(
         v_url = str(vid.get("url") or vid.get("id") or "").strip()
         if not v_url:
             continue
-        tr_res = client.call_free_endpoint(
-            "/free/youtube/transcript",
-            {"video": v_url},
-            raw_dir,
-            f"{tr_tag_prefix}_{idx}",
+
+        cached_tr = (
+            cache.get_fresh_transcript("YouTube", v_url, ttl_hours=cache_ttl_hours, refresh=refresh_cache)
+            if cache is not None
+            else None
         )
-        if tr_res.status == "NOT_FOUND_404":
-            client.add_warning(f"YouTube candidate #{idx} returned 404 ($0.0000); skipped to next candidate.")
-            continue
-        if tr_res.status != "COMPLETED":
-            continue
-        opening, skeleton, full_txt = extract_transcript_parts(tr_res.payload)
-        if not opening:
-            client.add_warning(f"YouTube candidate #{idx} had empty or music-only transcript; skipped.")
-            continue
+        if cached_tr is not None:
+            client.record_cache_hit(provider="sft", endpoint="/free/youtube/transcript")
+            opening = cached_tr["opening_transcript"]
+            skeleton = cached_tr["core_skeleton"]
+            full_txt = cached_tr["full_transcript"]
+            run_id = cached_tr.get("last_run_id") or "cache-hit"
+            from_cache = True
+        else:
+            tr_res = client.call_free_endpoint(
+                "/free/youtube/transcript",
+                {"video": v_url},
+                raw_dir,
+                f"{tr_tag_prefix}_{idx}",
+            )
+            if tr_res.status == "NOT_FOUND_404":
+                client.add_warning(f"YouTube candidate #{idx} returned 404 ($0.0000); skipped to next candidate.")
+                continue
+            if tr_res.status != "COMPLETED":
+                continue
+            opening, skeleton, full_txt = extract_transcript_parts(tr_res.payload)
+            if not opening:
+                client.add_warning(f"YouTube candidate #{idx} had empty or music-only transcript; skipped.")
+                continue
+            run_id = tr_res.run_id
+            from_cache = False
 
         title = str(vid.get("title") or topic).strip()[:140]
         chan_obj = vid.get("channel")
@@ -357,10 +398,12 @@ def _fetch_youtube_hooks(
             "full_transcript": full_txt,
             "hook_type": hook_type,
             "hook_mechanism": hook_mech,
-            "run_id": tr_res.run_id,
+            "run_id": run_id,
         }
         if team:
             hook_item["team"] = team
+        if cache is not None:
+            hook_item["cache_hit"] = from_cache
         hooks.append(hook_item)
     return hooks
 
@@ -375,6 +418,10 @@ def _fetch_reddit_pains(
     max_posts: int = 5,
     fetch_top_comments: int = 0,
     comment_tag_prefix: str = "rd_comments",
+    cache: OmniViralCache | None = None,
+    cache_ttl_hours: float = DEFAULT_CACHE_TTL_HOURS,
+    refresh_cache: bool = False,
+    comments_by_source_out: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     rd_res = client.call_free_endpoint(
         "/free/reddit/search",
@@ -398,6 +445,26 @@ def _fetch_reddit_pains(
             if not p_url_raw:
                 continue
             p_url = f"https://www.reddit.com{p_url_raw}" if p_url_raw.startswith("/r/") else p_url_raw
+            cid = canonical_item_id("Reddit", p_url) if cache is not None else ""
+            cached_comms = (
+                cache.get_fresh_comments("Reddit", p_url, ttl_hours=cache_ttl_hours, refresh=refresh_cache)
+                if cache is not None
+                else None
+            )
+            if cached_comms is not None:
+                client.record_cache_hit(provider="sft", endpoint="/free/reddit/comments")
+                comments_out.extend(cached_comms[:6])
+                if comments_by_source_out is not None and cid:
+                    comments_by_source_out[cid] = {
+                        "platform": "Reddit",
+                        "url": p_url,
+                        "title": str(post.get("title") or ""),
+                        "comments": cached_comms[:6],
+                        "from_cache": True,
+                        "run_id": "cache-hit",
+                    }
+                continue
+
             c_res = client.call_free_endpoint(
                 "/free/reddit/comments",
                 {"post": p_url, "limit": 10},
@@ -406,23 +473,48 @@ def _fetch_reddit_pains(
             )
             if c_res.status == "COMPLETED":
                 raw_comms = _extract_comments(c_res.payload)
-                comments_out.extend(
-                    _normalize_comment_records(
-                        raw_comms,
-                        platform="Reddit",
-                        source_title=str(post.get("title") or ""),
-                        source_url=p_url,
-                        run_id=c_res.run_id,
-                        limit=6,
-                    )
+                norm_comms = _normalize_comment_records(
+                    raw_comms,
+                    platform="Reddit",
+                    source_title=str(post.get("title") or ""),
+                    source_url=p_url,
+                    run_id=c_res.run_id,
+                    limit=6,
                 )
+                comments_out.extend(norm_comms)
+                if comments_by_source_out is not None and cid and norm_comms:
+                    comments_by_source_out[cid] = {
+                        "platform": "Reddit",
+                        "url": p_url,
+                        "title": str(post.get("title") or ""),
+                        "comments": norm_comms,
+                        "from_cache": False,
+                        "run_id": c_res.run_id,
+                    }
     return pains, comments_out
 
 
-def run_viral_mode(client: MonidClient, topic: str, raw_dir: Path) -> ModeSweepData:
+def run_viral_mode(
+    client: MonidClient,
+    topic: str,
+    raw_dir: Path,
+    *,
+    cache: OmniViralCache | None = None,
+    cache_ttl_hours: float = DEFAULT_CACHE_TTL_HOURS,
+    refresh_cache: bool = False,
+) -> ModeSweepData:
     """``/viral`` pipeline: bounded parallel TikTok + YouTube (up to 2 transcripts each) + Reddit top pains."""
     with ThreadPoolExecutor(max_workers=3) as pool:
-        fut_tk = pool.submit(_fetch_tiktok_hooks, client, topic, raw_dir, max_hooks=2)
+        fut_tk = pool.submit(
+            _fetch_tiktok_hooks,
+            client,
+            topic,
+            raw_dir,
+            max_hooks=2,
+            cache=cache,
+            cache_ttl_hours=cache_ttl_hours,
+            refresh_cache=refresh_cache,
+        )
         fut_yt = pool.submit(
             _fetch_youtube_hooks,
             client,
@@ -433,6 +525,9 @@ def run_viral_mode(client: MonidClient, topic: str, raw_dir: Path) -> ModeSweepD
             tr_tag_prefix="04_yt_tr",
             max_hooks=2,
             max_candidates=4,
+            cache=cache,
+            cache_ttl_hours=cache_ttl_hours,
+            refresh_cache=refresh_cache,
         )
         fut_rd = pool.submit(
             _fetch_reddit_pains,
@@ -442,6 +537,9 @@ def run_viral_mode(client: MonidClient, topic: str, raw_dir: Path) -> ModeSweepD
             tag="05_reddit_search",
             limit=8,
             max_posts=5,
+            cache=cache,
+            cache_ttl_hours=cache_ttl_hours,
+            refresh_cache=refresh_cache,
         )
         tk_hooks = fut_tk.result()
         yt_hooks = fut_yt.result()
@@ -456,8 +554,17 @@ def run_viral_mode(client: MonidClient, topic: str, raw_dir: Path) -> ModeSweepD
     )
 
 
-def run_truth_mode(client: MonidClient, topic: str, raw_dir: Path) -> ModeSweepData:
+def run_truth_mode(
+    client: MonidClient,
+    topic: str,
+    raw_dir: Path,
+    *,
+    cache: OmniViralCache | None = None,
+    cache_ttl_hours: float = DEFAULT_CACHE_TTL_HOURS,
+    refresh_cache: bool = False,
+) -> ModeSweepData:
     """``/truth`` pipeline: Blue (2–3 YouTube review transcripts) vs Red (Reddit critique + top comments). Skips TikTok."""
+    rd_comments_map: dict[str, dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=2) as pool:
         fut_blue = pool.submit(
             _fetch_youtube_hooks,
@@ -470,6 +577,9 @@ def run_truth_mode(client: MonidClient, topic: str, raw_dir: Path) -> ModeSweepD
             max_hooks=3,
             max_candidates=5,
             team="blue",
+            cache=cache,
+            cache_ttl_hours=cache_ttl_hours,
+            refresh_cache=refresh_cache,
         )
         fut_red = pool.submit(
             _fetch_reddit_pains,
@@ -481,6 +591,10 @@ def run_truth_mode(client: MonidClient, topic: str, raw_dir: Path) -> ModeSweepD
             max_posts=5,
             fetch_top_comments=2,
             comment_tag_prefix="04_truth_rd_comments",
+            cache=cache,
+            cache_ttl_hours=cache_ttl_hours,
+            refresh_cache=refresh_cache,
+            comments_by_source_out=rd_comments_map,
         )
         blue_hooks = fut_blue.result()
         red_pains, red_comments = fut_red.result()
@@ -492,10 +606,20 @@ def run_truth_mode(client: MonidClient, topic: str, raw_dir: Path) -> ModeSweepD
         comments_evidence=red_comments,
         mode_insights={"truth_matrix": truth_matrix},
         free_platforms=["YouTube", "Reddit"],
+        comments_by_source=rd_comments_map,
     )
 
 
-def _fetch_youtube_comments_lane(client: MonidClient, topic: str, raw_dir: Path) -> list[dict[str, Any]]:
+def _fetch_youtube_comments_lane(
+    client: MonidClient,
+    topic: str,
+    raw_dir: Path,
+    *,
+    cache: OmniViralCache | None = None,
+    cache_ttl_hours: float = DEFAULT_CACHE_TTL_HOURS,
+    refresh_cache: bool = False,
+    comments_by_source_out: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     comments: list[dict[str, Any]] = []
     search_res = client.call_free_endpoint(
         "/free/youtube/search",
@@ -514,6 +638,26 @@ def _fetch_youtube_comments_lane(client: MonidClient, topic: str, raw_dir: Path)
         v_url = str(vid.get("url") or vid.get("id") or "").strip()
         if not v_url:
             continue
+        cid = canonical_item_id("YouTube", v_url) if cache is not None else ""
+        cached_comms = (
+            cache.get_fresh_comments("YouTube", v_url, ttl_hours=cache_ttl_hours, refresh=refresh_cache)
+            if cache is not None
+            else None
+        )
+        if cached_comms is not None:
+            client.record_cache_hit(provider="sft", endpoint="/free/youtube/comments")
+            comments.extend(cached_comms[:8])
+            if comments_by_source_out is not None and cid:
+                comments_by_source_out[cid] = {
+                    "platform": "YouTube",
+                    "url": v_url,
+                    "title": str(vid.get("title") or topic),
+                    "comments": cached_comms[:8],
+                    "from_cache": True,
+                    "run_id": "cache-hit",
+                }
+            continue
+
         c_res = client.call_free_endpoint(
             "/free/youtube/comments",
             {"video": v_url, "limit": 12},
@@ -521,20 +665,37 @@ def _fetch_youtube_comments_lane(client: MonidClient, topic: str, raw_dir: Path)
             f"03_hunt_yt_comments_{idx}",
         )
         if c_res.status == "COMPLETED":
-            comments.extend(
-                _normalize_comment_records(
-                    _extract_comments(c_res.payload),
-                    platform="YouTube",
-                    source_title=str(vid.get("title") or topic),
-                    source_url=v_url,
-                    run_id=c_res.run_id,
-                    limit=8,
-                )
+            norm_comms = _normalize_comment_records(
+                _extract_comments(c_res.payload),
+                platform="YouTube",
+                source_title=str(vid.get("title") or topic),
+                source_url=v_url,
+                run_id=c_res.run_id,
+                limit=8,
             )
+            comments.extend(norm_comms)
+            if comments_by_source_out is not None and cid and norm_comms:
+                comments_by_source_out[cid] = {
+                    "platform": "YouTube",
+                    "url": v_url,
+                    "title": str(vid.get("title") or topic),
+                    "comments": norm_comms,
+                    "from_cache": False,
+                    "run_id": c_res.run_id,
+                }
     return comments
 
 
-def _fetch_tiktok_comments_lane(client: MonidClient, topic: str, raw_dir: Path) -> list[dict[str, Any]]:
+def _fetch_tiktok_comments_lane(
+    client: MonidClient,
+    topic: str,
+    raw_dir: Path,
+    *,
+    cache: OmniViralCache | None = None,
+    cache_ttl_hours: float = DEFAULT_CACHE_TTL_HOURS,
+    refresh_cache: bool = False,
+    comments_by_source_out: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     comments: list[dict[str, Any]] = []
     search_res = client.call_free_endpoint(
         "/free/tiktok/search",
@@ -553,6 +714,26 @@ def _fetch_tiktok_comments_lane(client: MonidClient, topic: str, raw_dir: Path) 
         v_url = str(vid.get("url") or vid.get("id") or "").strip()
         if not v_url:
             continue
+        cid = canonical_item_id("TikTok", v_url) if cache is not None else ""
+        cached_comms = (
+            cache.get_fresh_comments("TikTok", v_url, ttl_hours=cache_ttl_hours, refresh=refresh_cache)
+            if cache is not None
+            else None
+        )
+        if cached_comms is not None:
+            client.record_cache_hit(provider="sft", endpoint="/free/tiktok/comments")
+            comments.extend(cached_comms[:8])
+            if comments_by_source_out is not None and cid:
+                comments_by_source_out[cid] = {
+                    "platform": "TikTok",
+                    "url": v_url,
+                    "title": str(vid.get("text") or vid.get("title") or topic),
+                    "comments": cached_comms[:8],
+                    "from_cache": True,
+                    "run_id": "cache-hit",
+                }
+            continue
+
         c_res = client.call_free_endpoint(
             "/free/tiktok/comments",
             {"video": v_url, "limit": 12},
@@ -560,21 +741,39 @@ def _fetch_tiktok_comments_lane(client: MonidClient, topic: str, raw_dir: Path) 
             f"05_hunt_tk_comments_{idx}",
         )
         if c_res.status == "COMPLETED":
-            comments.extend(
-                _normalize_comment_records(
-                    _extract_comments(c_res.payload),
-                    platform="TikTok",
-                    source_title=str(vid.get("text") or vid.get("title") or topic),
-                    source_url=v_url,
-                    run_id=c_res.run_id,
-                    limit=8,
-                )
+            norm_comms = _normalize_comment_records(
+                _extract_comments(c_res.payload),
+                platform="TikTok",
+                source_title=str(vid.get("text") or vid.get("title") or topic),
+                source_url=v_url,
+                run_id=c_res.run_id,
+                limit=8,
             )
+            comments.extend(norm_comms)
+            if comments_by_source_out is not None and cid and norm_comms:
+                comments_by_source_out[cid] = {
+                    "platform": "TikTok",
+                    "url": v_url,
+                    "title": str(vid.get("text") or vid.get("title") or topic),
+                    "comments": norm_comms,
+                    "from_cache": False,
+                    "run_id": c_res.run_id,
+                }
     return comments
 
 
-def run_hunt_mode(client: MonidClient, topic: str, raw_dir: Path) -> ModeSweepData:
+def run_hunt_mode(
+    client: MonidClient,
+    topic: str,
+    raw_dir: Path,
+    *,
+    cache: OmniViralCache | None = None,
+    cache_ttl_hours: float = DEFAULT_CACHE_TTL_HOURS,
+    refresh_cache: bool = False,
+) -> ModeSweepData:
     """``/hunt`` pipeline: Reddit buying-intent search + YouTube & TikTok comments (skips video transcripts)."""
+    yt_comments_map: dict[str, dict[str, Any]] = {}
+    tk_comments_map: dict[str, dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=3) as pool:
         fut_rd = pool.submit(
             _fetch_reddit_pains,
@@ -584,15 +783,39 @@ def run_hunt_mode(client: MonidClient, topic: str, raw_dir: Path) -> ModeSweepDa
             tag="01_hunt_rd_search",
             limit=10,
             max_posts=6,
+            cache=cache,
+            cache_ttl_hours=cache_ttl_hours,
+            refresh_cache=refresh_cache,
         )
-        fut_yt = pool.submit(_fetch_youtube_comments_lane, client, topic, raw_dir)
-        fut_tk = pool.submit(_fetch_tiktok_comments_lane, client, topic, raw_dir)
+        fut_yt = pool.submit(
+            _fetch_youtube_comments_lane,
+            client,
+            topic,
+            raw_dir,
+            cache=cache,
+            cache_ttl_hours=cache_ttl_hours,
+            refresh_cache=refresh_cache,
+            comments_by_source_out=yt_comments_map,
+        )
+        fut_tk = pool.submit(
+            _fetch_tiktok_comments_lane,
+            client,
+            topic,
+            raw_dir,
+            cache=cache,
+            cache_ttl_hours=cache_ttl_hours,
+            refresh_cache=refresh_cache,
+            comments_by_source_out=tk_comments_map,
+        )
 
         rd_pains, _ = fut_rd.result()
         yt_comments = fut_yt.result()
         tk_comments = fut_tk.result()
 
     all_comments = yt_comments + tk_comments
+    merged_comments_map: dict[str, dict[str, Any]] = {}
+    merged_comments_map.update(yt_comments_map)
+    merged_comments_map.update(tk_comments_map)
     opportunities = synthesize_opportunities(topic, rd_pains, all_comments)
     return ModeSweepData(
         viral_hooks=[],
@@ -600,6 +823,7 @@ def run_hunt_mode(client: MonidClient, topic: str, raw_dir: Path) -> ModeSweepDa
         comments_evidence=all_comments,
         mode_insights={"opportunities": opportunities},
         free_platforms=["Reddit", "YouTube", "TikTok"],
+        comments_by_source=merged_comments_map,
     )
 
 
@@ -612,6 +836,10 @@ def run_sweep(
     skip_preflight: bool = False,
     pro_approval: ProApprovalToken | None = None,
     pro_body: dict[str, Any] | None = None,
+    cache: OmniViralCache | None = None,
+    cache_ttl_hours: float = DEFAULT_CACHE_TTL_HOURS,
+    refresh_cache: bool = False,
+    is_demo: bool = False,
 ) -> Path:
     """Run a complete OmniViral sweep, perform billing audit, synthesize drafts, and persist JSON bundle."""
     clean_topic = str(topic or "").strip()
@@ -620,6 +848,7 @@ def run_sweep(
     if mode not in ("viral", "truth", "hunt"):
         raise ValueError(f"Unsupported mode {mode!r}; expected one of: viral, truth, hunt.")
 
+    started_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     active_client = client or MonidClient()
     if not skip_preflight:
         pre = active_client.preflight_check()
@@ -631,11 +860,32 @@ def run_sweep(
     bal_before = active_client.get_balance()
 
     if mode == "viral":
-        sweep_data = run_viral_mode(active_client, clean_topic, raw_dir)
+        sweep_data = run_viral_mode(
+            active_client,
+            clean_topic,
+            raw_dir,
+            cache=cache,
+            cache_ttl_hours=cache_ttl_hours,
+            refresh_cache=refresh_cache,
+        )
     elif mode == "truth":
-        sweep_data = run_truth_mode(active_client, clean_topic, raw_dir)
+        sweep_data = run_truth_mode(
+            active_client,
+            clean_topic,
+            raw_dir,
+            cache=cache,
+            cache_ttl_hours=cache_ttl_hours,
+            refresh_cache=refresh_cache,
+        )
     else:
-        sweep_data = run_hunt_mode(active_client, clean_topic, raw_dir)
+        sweep_data = run_hunt_mode(
+            active_client,
+            clean_topic,
+            raw_dir,
+            cache=cache,
+            cache_ttl_hours=cache_ttl_hours,
+            refresh_cache=refresh_cache,
+        )
 
     pro_used = False
     if pro_approval is not None:
@@ -715,6 +965,29 @@ def run_sweep(
                     f"approved budget cap ${pro_approval.max_cost_usd:.4f} ({bal_before} -> {bal_after})."
                 )
 
+    finished_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cache_summary: dict[str, Any] | None = None
+    if cache is not None:
+        cache_summary = cache.commit_sweep(
+            topic=clean_topic,
+            mode=mode,
+            started_at=started_at,
+            finished_at=finished_at,
+            viral_hooks=sweep_data.viral_hooks,
+            pain_points=sweep_data.pain_points,
+            ledger=ledger,
+            total_cost_usd=total_cost_float,
+            total_cost_display=total_cost_display,
+            balance_before=bal_before,
+            balance_after=bal_after,
+            pro_enabled=pro_used,
+            cost_anomaly=cost_anomaly,
+            is_demo=is_demo,
+            ttl_hours=cache_ttl_hours,
+            refresh_cache=refresh_cache,
+            comments_by_source=sweep_data.comments_by_source,
+        )
+
     drafts = synthesize_drafts(
         topic=clean_topic,
         mode=mode,
@@ -754,6 +1027,8 @@ def run_sweep(
         "warnings": [redact_sensitive(w) for w in active_client.get_warnings()],
         "failures": active_client.get_failures(),
     }
+    if cache_summary is not None:
+        bundle["cache_summary"] = cache_summary
 
     json_out = out_dir / "omniviral_bundle.json"
     json_out.write_text(json.dumps(bundle, ensure_ascii=False, indent=2), encoding="utf-8")

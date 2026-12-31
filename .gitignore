@@ -4,3 +4,7 @@ __pycache__/
 .env
 .monid-config/
 omniviral_output/
+omniviral_demo/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

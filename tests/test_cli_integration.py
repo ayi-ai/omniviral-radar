@@ -119,11 +119,29 @@ class TestCLIIntegrationAndHygiene(unittest.TestCase):
             report_html = (out_dir / "report.html").read_text(encoding="utf-8")
             self.assertEqual(bundle["topic"], "Astro Framework")
             self.assertEqual(bundle["billing_audit"]["total_cost_usd"], "$0.0000")
+            self.assertIn("cache_summary", bundle)
+            self.assertEqual(bundle["cache_summary"]["db_name"], "omniviral_cache.sqlite")
+            self.assertTrue((out_dir / "omniviral_cache.sqlite").is_file())
             self.assertIn("Astro Framework", report_html)
 
             # Verify generated artifacts contain zero secrets or current user home paths
             self._assert_clean_text(json.dumps(bundle, ensure_ascii=False), "generated bundle")
             self._assert_clean_text(report_html, "generated report.html")
+
+        # Verify --no-cache omits cache_summary and does not create omniviral_cache.sqlite
+        runner_nc = FakeMonidRunner(topic_hint="Stateless Topic")
+        client_nc = MonidClient(runner_fn=runner_nc, sleep_fn=lambda _: None, which_fn=lambda _: "/usr/bin/monid")
+        with tempfile.TemporaryDirectory() as tmp_nc:
+            args_nc = parser.parse_args(
+                ["sweep", "--topic", "Stateless Topic", "--mode", "viral", "--out", tmp_nc, "--no-cache", "--skip-preflight"]
+            )
+            buf_nc = io.StringIO()
+            with redirect_stdout(buf_nc):
+                rc_nc = omniviral_cli.cmd_sweep(args_nc, client=client_nc)
+            self.assertEqual(rc_nc, 0)
+            bundle_nc = json.loads((Path(tmp_nc) / "omniviral_bundle.json").read_text(encoding="utf-8"))
+            self.assertNotIn("cache_summary", bundle_nc)
+            self.assertFalse((Path(tmp_nc) / "omniviral_cache.sqlite").exists())
 
         # Also verify /truth and /hunt end-to-end CLI sweeps render mode-specific panels
         for mode_name, expected_id in (("truth", 'id="truth-panel"'), ("hunt", 'id="hunt-panel"')):

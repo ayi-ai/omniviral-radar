@@ -547,6 +547,26 @@ class MonidClient:
         with self._lock:
             self._ledger.append(result.to_ledger_entry())
 
+    def record_cache_hit(
+        self,
+        *,
+        provider: str = "sft",
+        endpoint: str,
+        run_id: str = "cache-hit",
+    ) -> dict[str, Any]:
+        """Record a $0.0000 local SQLite cache hit in the run ledger without invoking monid CLI."""
+        entry: dict[str, Any] = {
+            "runId": str(run_id or "cache-hit"),
+            "endpoint": f"{provider} {endpoint}",
+            "cost": "$0.0000",
+            "cost_usd": 0.0,
+            "status": "CACHE_HIT",
+            "cache_hit": True,
+        }
+        with self._lock:
+            self._ledger.append(entry)
+        return dict(entry)
+
     def _exec_monid(
         self,
         args: Sequence[str],

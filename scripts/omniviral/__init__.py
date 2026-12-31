@@ -1,6 +1,16 @@
 """OmniViral Radar modular core package (100% Python stdlib)."""
 from __future__ import annotations
 
+from .cache import (
+    CACHE_SCHEMA_VERSION,
+    DEFAULT_CACHE_TTL_HOURS,
+    OmniViralCache,
+    canonical_item_id,
+    export_history_csv,
+    export_history_json,
+    export_history_markdown,
+    neutralize_csv_cell,
+)
 from .client import (
     MonidCallResult,
     MonidClient,
@@ -11,6 +21,7 @@ from .client import (
     safe_int,
     safe_json_loads,
 )
+from .demo import DEFAULT_DEMO_TOPIC, OfflineDemoRunner, run_offline_demo
 from .guard import (
     PRO_ENDPOINT_CATALOG,
     ZERO_COST_ALLOWLIST,
@@ -53,11 +64,14 @@ from .synthesis import (
     synthesize_truth_matrix,
 )
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 __all__ = [
     "__version__",
     "SCHEMA_VERSION",
+    "CACHE_SCHEMA_VERSION",
+    "DEFAULT_CACHE_TTL_HOURS",
+    "DEFAULT_DEMO_TOPIC",
     "ZERO_COST_ALLOWLIST",
     "PRO_ENDPOINT_CATALOG",
     "MONID_STAR_PATH",
@@ -69,6 +83,8 @@ __all__ = [
     "MonidClient",
     "MonidCallResult",
     "PreflightResult",
+    "OmniViralCache",
+    "OfflineDemoRunner",
     "ModeSweepData",
     "get_zero_cost_allowlist",
     "get_pro_endpoint_catalog",
@@ -83,6 +99,12 @@ __all__ = [
     "resolve_contained_path",
     "sanitize_url",
     "redact_sensitive",
+    "canonical_item_id",
+    "neutralize_csv_cell",
+    "export_history_json",
+    "export_history_csv",
+    "export_history_markdown",
+    "run_offline_demo",
     "safe_json_loads",
     "safe_int",
     "safe_float",
