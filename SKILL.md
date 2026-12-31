@@ -2,7 +2,7 @@
 name: omniviral-radar
 description: Zero-cost global viral hook & pain-point intelligence radar powered by Monid Free Social API (Reddit, TikTok, YouTube at $0.00/call), with optional pay-per-call expansion for X, Douyin low-fan viral boards, Xiaohongshu, Bilibili, and WeChat OA. Extracts video spoken transcripts & raw community pain points, then compiles ready-to-shoot drafts for X, Xiaohongshu, and Douyin plus a local editorial HTML dashboard.
 metadata:
-  version: "1.1.0"
+  version: "1.2.0"
   author: "AYi (@AYi_AInotes)"
   license: "MIT"
 ---

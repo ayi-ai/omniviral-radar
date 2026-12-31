@@ -326,8 +326,14 @@ class TestZeroCostHardLock(unittest.TestCase):
             json.dumps({"priceUsd": None}),
             json.dumps({"priceUsd": True}),
             json.dumps({"priceUsd": -1.5}),
+            json.dumps({"priceUsd": "$0.001 - $5.00"}),
+            json.dumps({"priceUsd": "up to $5.00 per call"}),
+            json.dumps({"price": "-$-5.00"}),
+            json.dumps({"cost": "--$5.00"}),
+            json.dumps({"pricing": {"amount": "$0.0005 - $0.05"}}),
             json.dumps({"description": "Find $0 deals on X"}),
             "Description: Find $0 deals on X\n",
+            "Price: $0.001 - $5.00 USD\n",
         ]
         for raw_out in bad_inspect_outputs:
             with self.subTest(inspect_out=raw_out):
@@ -425,9 +431,13 @@ class TestZeroCostHardLock(unittest.TestCase):
                 )
             self.assertEqual(runner.call_count, calls_after_first)
 
-        # 2. Expired TTL token rejected
+        # 2. Expired TTL token rejected (uses monotonic clock, immune to wall-clock time.time() jumps)
         token_exp = approve_pro_quote(quote, confirmed=True, ttl_seconds=1.0)
-        with mock.patch.object(guard.time, "time", return_value=token_exp.expires_at + 10.0):
+        # Wall-clock jump alone must NOT prematurely expire a monotonic TTL token
+        with mock.patch.object(guard.time, "time", return_value=token_exp.expires_at + 999999.0):
+            verify_pro_approval_token(token_exp, "anyapi", "/twitter.search")
+        # Monotonic clock advancing past expires_at MUST reject
+        with mock.patch.object(guard.time, "monotonic", return_value=token_exp.expires_at + 10.0):
             with self.assertRaises(ZeroCostViolationError):
                 verify_pro_approval_token(token_exp, "anyapi", "/twitter.search")
             with tempfile.TemporaryDirectory() as tmp:
@@ -444,7 +454,7 @@ class TestZeroCostHardLock(unittest.TestCase):
             max_cost_usd=0.01,
             lease_id="forged",
             signature="0" * 64,
-            expires_at=time.time() + 60.0,
+            expires_at=time.monotonic() + 60.0,
         )
         with self.assertRaises(ZeroCostViolationError):
             verify_pro_approval_token(forged_lease, "anyapi", "/twitter.search")

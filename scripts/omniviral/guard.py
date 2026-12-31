@@ -21,6 +21,11 @@ from urllib.parse import urlparse
 DEFAULT_APPROVAL_TTL_SEC = 300.0
 
 
+def _monotonic_now() -> float:
+    """Return monotonic clock seconds for internal TTL enforcement (immune to wall-clock jumps)."""
+    return time.monotonic()
+
+
 class ZeroCostViolationError(PermissionError):
     """Raised whenever a call violates the $0.00 Zero-Cost Hard Lock or Pro approval gate."""
 
@@ -177,7 +182,7 @@ def _build_immutable_security_vault() -> tuple[
     ) -> bool:
         if not isinstance(nonce, str) or not isinstance(signature, str):
             return False
-        if time.time() > expires_at:
+        if _monotonic_now() > expires_at:
             with _vault_lock:
                 _active_nonces.discard(nonce)
             return False
@@ -198,7 +203,7 @@ def _build_immutable_security_vault() -> tuple[
     ) -> tuple[str, str] | None:
         if not isinstance(nonce, str) or not isinstance(signature, str):
             return None
-        if time.time() > expires_at:
+        if _monotonic_now() > expires_at:
             with _vault_lock:
                 _active_nonces.discard(nonce)
             return None
@@ -226,7 +231,7 @@ def _build_immutable_security_vault() -> tuple[
     ) -> bool:
         if not isinstance(lease_id, str) or not isinstance(signature, str):
             return False
-        if time.time() > expires_at:
+        if _monotonic_now() > expires_at:
             with _vault_lock:
                 _active_leases.discard(lease_id)
             return False
@@ -507,7 +512,7 @@ def approve_pro_quote(
             f"[Pro Gate] Budget exceeded: estimated ${est_f:.6f} > max_cost_usd ${cap_f:.6f}."
         )
 
-    expires_at = time.time() + ttl_f
+    expires_at = _monotonic_now() + ttl_f
     nonce = secrets.token_hex(16)
     sig = _vault_sign_token(nonce, provider, endpoint, est_f, cap_f, expires_at)
     return ProApprovalToken(
@@ -550,7 +555,7 @@ def _validate_approval_common(
             raise ZeroCostViolationError(
                 f"[Pro Gate] Token estimated cost ${est_f:.6f} exceeds cap ${override_cap_f:.6f}."
             )
-    if time.time() > exp_f:
+    if _monotonic_now() > exp_f:
         raise ZeroCostViolationError("[Pro Gate] Approval token has expired.")
     return norm_provider, norm_endpoint, est_f, cap_f, exp_f
 

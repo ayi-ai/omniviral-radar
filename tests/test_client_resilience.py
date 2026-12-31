@@ -442,6 +442,10 @@ class TestClientResilience(unittest.TestCase):
         self.assertEqual(safe_float("$-0.05"), -0.05)
         self.assertEqual(parse_balance_usd("-$5.00 USD"), -5.0)
         self.assertEqual(format_cost_usd(-0.05), "-$0.0500")
+        # P2 regression: malformed double-sign USD strings must fail closed (None)
+        for bad_usd in ("-$-5.00", "--$5.00", "$--5.00", "-$-0.05 USD", "--$5.00 USD"):
+            self.assertIsNone(safe_float(bad_usd), f"safe_float should reject {bad_usd!r}")
+            self.assertIsNone(parse_balance_usd(bad_usd), f"parse_balance_usd should reject {bad_usd!r}")
 
         def _neg_cost(cmd, subcmd, provider, endpoint, body, out_path, save_path, call_num):
             if subcmd == "run":

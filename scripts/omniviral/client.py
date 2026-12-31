@@ -32,14 +32,21 @@ from .guard import (
 )
 
 MONID_SIGNUP_URL = "https://monid.ai?fpr=yi-c1be53"
-_USD_RE = re.compile(r"(?:(?P<neg1>-)\$|\$(?P<neg2>-)?)(?P<num>[0-9][0-9,]*(?:\.[0-9]+)?)")
-_BALANCE_RE = re.compile(r"-?\$[0-9][0-9,]*(?:\.[0-9]+)?\s*USD", re.IGNORECASE)
+_USD_RE = re.compile(
+    r"(?<![A-Za-z0-9$.-])(?:(?P<neg1>-)\$(?!-)|\$(?P<neg2>-)?(?!-))(?P<num>[0-9][0-9,]*(?:\.[0-9]+)?)"
+)
+_STRICT_SINGLE_PRICE_RE = re.compile(
+    r"^(?:(?P<neg1>-)\$|\$(?P<neg2>-)?|(?P<neg3>-)?)(?P<num>[0-9][0-9,]*(?:\.[0-9]+)?)"
+    r"(?:\s*usd)?(?:\s*/\s*call)?$",
+    re.IGNORECASE,
+)
+_BALANCE_RE = re.compile(r"(?<![A-Za-z0-9$.-])(?:-\$|\$-?)[0-9][0-9,]*(?:\.[0-9]+)?\s*USD", re.IGNORECASE)
 _LABELED_COST_LINE_RE = re.compile(
     r"(?im)^\s*(?:unit\s*)?(?:price|cost)(?:\s*\(usd\))?\s*[:=]\s*"
-    r"(?P<val>-?\$?-?[0-9][0-9,]*(?:\.[0-9]+)?)\s*(?:usd)?(?:/call)?\s*$"
+    r"(?P<val>(?:-\$|\$-?|-?)[0-9][0-9,]*(?:\.[0-9]+)?)\s*(?:usd)?(?:/call)?\s*$"
 )
 _STDOUT_COST_RE = re.compile(
-    r"(?i)\b(?:cost|price|charged)\s*[:=]\s*(?P<val>-?\$-?[0-9][0-9,]*(?:\.[0-9]+)?|-?\$[0-9][0-9,]*(?:\.[0-9]+)?)"
+    r"(?i)\b(?:cost|price|charged)\s*[:=]\s*(?P<val>(?:-\$|\$-?)[0-9][0-9,]*(?:\.[0-9]+)?)"
 )
 
 
@@ -103,8 +110,6 @@ def safe_float(value: object, default: float | None = None) -> float | None:
             return default
         m = _USD_RE.search(cleaned)
         if m:
-            if m.group("neg1") and m.group("neg2"):
-                return default
             sign = -1.0 if (m.group("neg1") or m.group("neg2")) else 1.0
             try:
                 fval = sign * float(m.group("num").replace(",", ""))
@@ -120,14 +125,35 @@ def safe_float(value: object, default: float | None = None) -> float | None:
     return default
 
 
+def _parse_strict_price(value: object) -> float | None:
+    """Strictly parse a single finite numeric or USD price value (rejects ranges, prose, and double signs)."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        fval = float(value)
+        return fval if math.isfinite(fval) else None
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        m = _STRICT_SINGLE_PRICE_RE.fullmatch(cleaned)
+        if not m:
+            return None
+        sign = -1.0 if (m.group("neg1") or m.group("neg2") or m.group("neg3")) else 1.0
+        try:
+            fval = sign * float(m.group("num").replace(",", ""))
+            return fval if math.isfinite(fval) else None
+        except ValueError:
+            return None
+    return None
+
+
 def parse_balance_usd(balance_str: str | None) -> float | None:
     """Parse a USD float from a wallet balance string such as ``'$5.00 USD'`` or ``'-$5.00 USD'``."""
     if not isinstance(balance_str, str) or not balance_str.strip() or balance_str.strip().upper() == "N/A":
         return None
     m = _USD_RE.search(balance_str)
     if not m:
-        return None
-    if m.group("neg1") and m.group("neg2"):
         return None
     sign = -1.0 if (m.group("neg1") or m.group("neg2")) else 1.0
     try:
@@ -210,7 +236,7 @@ def _default_subprocess_runner(
 
 
 def _extract_structured_price(data: dict[str, Any]) -> tuple[bool, float | None]:
-    """Extract a structured numeric price from known pricing fields (never parsing description prose).
+    """Extract a strict single numeric price from known pricing fields (never parsing ranges or prose).
 
     Returns ``(field_found, parsed_float_or_none)``.
     """
@@ -219,7 +245,7 @@ def _extract_structured_price(data: dict[str, Any]) -> tuple[bool, float | None]
         if key in data and data[key] is not None:
             if isinstance(data[key], bool):
                 return True, None
-            return True, safe_float(data[key])
+            return True, _parse_strict_price(data[key])
     for container_key in ("pricing", "billing", "quote"):
         sub = data.get(container_key)
         if isinstance(sub, dict):
@@ -227,7 +253,7 @@ def _extract_structured_price(data: dict[str, Any]) -> tuple[bool, float | None]
                 if key in sub and sub[key] is not None:
                     if isinstance(sub[key], bool):
                         return True, None
-                    return True, safe_float(sub[key])
+                    return True, _parse_strict_price(sub[key])
     return False, None
 
 
@@ -239,12 +265,12 @@ def _extract_cost_from_meta(meta: dict[str, Any], stdout: str) -> float | None:
     if stdout:
         m = _STDOUT_COST_RE.search(stdout)
         if m:
-            return safe_float(m.group("val"))
+            return _parse_strict_price(m.group("val"))
     return None
 
 
 def _extract_verified_quote_cost(inspect_data: Any, stdout: str, provider: str, endpoint: str) -> float:
-    """Fail-closed quote price extractor for ``monid inspect`` (rejects missing, corrupt, or negative prices)."""
+    """Fail-closed quote price extractor for ``monid inspect`` (rejects missing, corrupt, range, or negative prices)."""
     parsed: float | None = None
     if isinstance(inspect_data, dict):
         found, candidate = _extract_structured_price(inspect_data)
@@ -257,7 +283,7 @@ def _extract_verified_quote_cost(inspect_data: Any, stdout: str, provider: str, 
     else:
         m = _LABELED_COST_LINE_RE.search(stdout or "")
         if m:
-            parsed = safe_float(m.group("val"))
+            parsed = _parse_strict_price(m.group("val"))
 
     if parsed is None or not math.isfinite(parsed):
         raise ZeroCostViolationError(

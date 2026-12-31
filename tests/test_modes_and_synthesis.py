@@ -51,8 +51,10 @@ class TestModesAndSynthesis(unittest.TestCase):
         mechanisms = {h["hook_mechanism"] for h in bundle["viral_hooks"]}
         self.assertGreaterEqual(len(mechanisms), 2)
 
-        # Reddit pain points present
+        # Reddit pain points present with classified pain_category
         self.assertGreaterEqual(len(bundle["pain_points"]), 2)
+        for p in bundle["pain_points"]:
+            self.assertTrue(p.get("pain_category"))
 
         # Verify all drafts pass banned cliché guard
         for text in bundle["drafts"].values():

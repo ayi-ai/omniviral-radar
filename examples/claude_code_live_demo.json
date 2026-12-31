@@ -1,4 +1,5 @@
 {
+  "schema_version": "1.2.0",
   "topic": "Claude Code",
   "mode": "viral",
   "generated_at": "2026-12-27 15:15 UTC",
@@ -8,7 +9,9 @@
     "balance_after": "$5.00 USD",
     "total_cost_usd": "$0.0000",
     "total_calls": 10,
-    "free_platforms": ["Reddit", "TikTok", "YouTube"]
+    "free_platforms": ["Reddit", "TikTok", "YouTube"],
+    "cost_anomaly": false,
+    "pro_enabled": false
   },
   "viral_hooks": [
     {
@@ -20,6 +23,9 @@
       "duration_sec": 63,
       "url": "https://www.tiktok.com/@whatif.sim/video/7701790220236131597",
       "opening_transcript": "Uh, Claude, my last video got 6 views. 6. This one got 2.6 million. Wait, you made that? That one and 55 more. Almost 35 million views. Okay, nobody ever shows how. Show me step one...",
+      "core_skeleton": "6 views vs 2.6M views (55 more clips, ~35M total views) -> Conversational friction ('nobody ever shows how') -> Direct step-one 3D workflow reveal",
+      "full_transcript": "Uh, Claude, my last video got 6 views. 6. This one got 2.6 million. Wait, you made that? That one and 55 more. Almost 35 million views. Okay, nobody ever shows how. Show me step one...\n\n[Captured opening excerpt from 2026-12-27 run 01MAW124GE3B19S6X6Q7Q5PDXD; live /viral sweeps extract up to 4,000 chars]",
+      "hook_type": "numeric_contrast",
       "hook_mechanism": "0–5秒极端数字悬殊对比（6 播放 vs 260 万播放）+ 对话体逼问第一步",
       "run_id": "01MAW124GE3B19S6X6Q7Q5PDXD"
     },
@@ -32,6 +38,9 @@
       "duration_sec": 11903,
       "url": "https://www.youtube.com/watch?v=UPtmKh1vMN8",
       "opening_transcript": "Hey, this is the definitive Claude Code course for advanced users. I use Claude Code and AI agents in my own business everyday to generate over $4 million a year in profit... Assuming you're still here, no fluff, here's what we're going to cover: CLAUDE.md optimization, agent harnesses, and agent teams.",
+      "core_skeleton": "$4M/yr real business proof -> Zero-fluff retention gate -> 3-layer syllabus: CLAUDE.md optimization, agent harnesses, and agent teams",
+      "full_transcript": "Hey, this is the definitive Claude Code course for advanced users. I use Claude Code and AI agents in my own business everyday to generate over $4 million a year in profit... Assuming you're still here, no fluff, here's what we're going to cover: CLAUDE.md optimization, agent harnesses, and agent teams.\n\n[Captured opening excerpt from 2026-12-27 run 01MAW10QZ1R5CGMPEP97MFJVKT; live /viral sweeps extract up to 4,000 chars]",
+      "hook_type": "outcome_proof",
       "hook_mechanism": "3小时重度长课秒抽逐字稿：真金白银战绩立威 + 零废话亮出三层硬核目录（CLAUDE.md / Harness / 多Agent并发）",
       "run_id": "01MAW10QZ1R5CGMPEP97MFJVKT"
     }
@@ -39,6 +48,7 @@
   "pain_points": [
     {
       "subreddit": "r/ClaudeAI",
+      "pain_category": "Token & Context Bloat",
       "title": "I went through 8 weeks of my Claude Code logs. 97.6% of the tokens were Claude re-reading the chat. 0.36% were it writing.",
       "excerpt": "There are days when I'm just sitting there waiting for Claude to reply. It used to be so fast, now it gets slow. 97.6% of token consumption went into re-reading conversation history instead of writing code.",
       "score": 236,
@@ -48,6 +58,7 @@
     },
     {
       "subreddit": "r/ClaudeAI",
+      "pain_category": "Agent Workflow & Craft",
       "title": "Claude is helping me build a game. Sharing my workflow.",
       "excerpt": "Building a turn-based tactical game with Blender + custom engine: 1) Give strict art direction mood; 2) Iterate Blender output before importing; 3) Match Cycles lighting in realtime shaders.",
       "score": 5152,
@@ -57,6 +68,7 @@
     },
     {
       "subreddit": "r/mcp",
+      "pain_category": "MCP & Tool Overhead",
       "title": "How do you stop Claude Code from burning 30k tokens on MCP tool definitions?",
       "excerpt": "Connected 6 MCP servers to Claude Code last week and watched ~30k tokens vanish before my first prompt even ran. Worse, Claude started picking the wrong tools.",
       "score": 24,
@@ -71,15 +83,15 @@
     "douyin_3s": "【0-3秒口播钩子】上一条视频只有 6 个播放，换了这套 Claude Code 3D 代码流直接爆了 223 万！我让 AI 免费啃完原片逐字稿和 3 小时英文大课，把最核心的零废片流程拆成了三步。"
   },
   "runs_ledger": [
-    {"endpoint": "sft /free/youtube/search", "runId": "01MAW107YZ7B8EAZAP537HKFB1", "cost": "$0.0000"},
-    {"endpoint": "sft /free/youtube/transcript", "runId": "01MAW10QZ1R5CGMPEP97MFJVKT", "cost": "$0.0000"},
-    {"endpoint": "sft /free/youtube/comments", "runId": "01MAW117S5ATSQEHG3EWN70P60", "cost": "$0.0000"},
-    {"endpoint": "sft /free/tiktok/search", "runId": "01MAW11MG26NE4E37HB9A9QKGD", "cost": "$0.0000"},
-    {"endpoint": "sft /free/tiktok/transcript", "runId": "01MAW124GE3B19S6X6Q7Q5PDXD", "cost": "$0.0000"},
-    {"endpoint": "sft /free/tiktok/comments", "runId": "01MAW12KG84NJNFFDXM9KQ4M01", "cost": "$0.0000"},
-    {"endpoint": "sft /free/reddit/search", "runId": "01MAW12ZXBG293SNF0D9JBCKBN", "cost": "$0.0000"},
-    {"endpoint": "sft /free/reddit/comments", "runId": "01MAW135R143MW0ZWP013BBANW", "cost": "$0.0000"},
-    {"endpoint": "sft /free/reddit/search", "runId": "01MAW1567W6QG6WDR3KC24GPM9", "cost": "$0.0000"},
-    {"endpoint": "sft /free/reddit/search", "runId": "01MAW0D3ZVSXVG59G2KCEG112F", "cost": "$0.0000"}
+    {"endpoint": "sft /free/youtube/search", "runId": "01MAW107YZ7B8EAZAP537HKFB1", "cost": "$0.0000", "status": "COMPLETED"},
+    {"endpoint": "sft /free/youtube/transcript", "runId": "01MAW10QZ1R5CGMPEP97MFJVKT", "cost": "$0.0000", "status": "COMPLETED"},
+    {"endpoint": "sft /free/youtube/comments", "runId": "01MAW117S5ATSQEHG3EWN70P60", "cost": "$0.0000", "status": "COMPLETED"},
+    {"endpoint": "sft /free/tiktok/search", "runId": "01MAW11MG26NE4E37HB9A9QKGD", "cost": "$0.0000", "status": "COMPLETED"},
+    {"endpoint": "sft /free/tiktok/transcript", "runId": "01MAW124GE3B19S6X6Q7Q5PDXD", "cost": "$0.0000", "status": "COMPLETED"},
+    {"endpoint": "sft /free/tiktok/comments", "runId": "01MAW12KG84NJNFFDXM9KQ4M01", "cost": "$0.0000", "status": "COMPLETED"},
+    {"endpoint": "sft /free/reddit/search", "runId": "01MAW12ZXBG293SNF0D9JBCKBN", "cost": "$0.0000", "status": "COMPLETED"},
+    {"endpoint": "sft /free/reddit/comments", "runId": "01MAW135R143MW0ZWP013BBANW", "cost": "$0.0000", "status": "COMPLETED"},
+    {"endpoint": "sft /free/reddit/search", "runId": "01MAW1567W6QG6WDR3KC24GPM9", "cost": "$0.0000", "status": "COMPLETED"},
+    {"endpoint": "sft /free/reddit/search", "runId": "01MAW0D3ZVSXVG59G2KCEG112F", "cost": "$0.0000", "status": "COMPLETED"}
   ]
 }

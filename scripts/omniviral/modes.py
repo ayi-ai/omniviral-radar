@@ -21,12 +21,13 @@ from .client import (
 from .guard import ProApprovalToken, redact_sensitive, sanitize_url
 from .synthesis import (
     classify_hook_mechanism,
+    classify_pain_category,
     synthesize_drafts,
     synthesize_opportunities,
     synthesize_truth_matrix,
 )
 
-SCHEMA_VERSION = "1.1.0"
+SCHEMA_VERSION = "1.2.0"
 _NOISE_TAG_RE = re.compile(
     r"\[(?:music|applause|laughter|silence|cheering|inaudible|sound|noise|bgm)\]|"
     r"\((?:music|applause|laughter|silence)\)|♪|♫",
@@ -155,11 +156,14 @@ def _build_reddit_pain_points(posts: list[dict[str, Any]], run_id: str, limit: i
     for post in posts[:limit]:
         sub_raw = str(post.get("subreddit") or "AI").strip() or "AI"
         subreddit = sub_raw if sub_raw.startswith("r/") else f"r/{sub_raw}"
+        title = str(post.get("title") or "").strip()
+        excerpt = str(post.get("text") or post.get("selftext") or post.get("body") or "").strip()[:240]
         pains.append(
             {
                 "subreddit": subreddit,
-                "title": str(post.get("title") or "").strip(),
-                "excerpt": str(post.get("text") or post.get("selftext") or post.get("body") or "").strip()[:240],
+                "pain_category": classify_pain_category(title, excerpt, subreddit),
+                "title": title,
+                "excerpt": excerpt,
                 "score": safe_int(post.get("likes") if post.get("likes") is not None else post.get("score")),
                 "comments": safe_int(
                     post.get("comments") if post.get("comments") is not None else post.get("numComments")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OmniViral Radar CLI — Zero-Cost Global Viral Hook & Pain-Point Intelligence Engine (v1.1.0).
+"""OmniViral Radar CLI — Zero-Cost Global Viral Hook & Pain-Point Intelligence Engine (v1.2.0).
 
 Powered by Monid Free Social API (https://monid.ai?fpr=yi-c1be53 | https://monid.ai/tools/sft).
 Thin backwards-compatible CLI entrypoint delegating to ``scripts/omniviral/`` (100% Python stdlib).

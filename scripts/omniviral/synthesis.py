@@ -70,6 +70,92 @@ _BUYING_INTENT_HIGH = ("willing to pay", "would pay", "shut up and take", "pay f
 _BUYING_INTENT_ALT = ("alternative", "replace", "switching from", "better than", "instead of", "too expensive", "overpriced")
 _BUYING_INTENT_MANUAL = ("manual", "tedious", "hours", "every day", "repetitive", "any tool", "looking for", "wish there was", "automate")
 
+_PAIN_CAT_MCP_KW = (
+    "mcp",
+    "tool definition",
+    "tool definitions",
+    "tool call",
+    "tool overhead",
+    "plugin",
+    "extension",
+    "connector",
+    "integration",
+    "sdk",
+)
+_PAIN_CAT_TOKEN_KW = (
+    "token",
+    "context window",
+    "context bloat",
+    "re-reading",
+    "chat history",
+    "compaction",
+    "rate limit",
+    "quota",
+    "usage limit",
+    "context length",
+)
+_PAIN_CAT_PRICING_KW = (
+    "expensive",
+    "overpriced",
+    "pricing",
+    "subscription",
+    "billing",
+    "paywall",
+    "willing to pay",
+    "refund",
+    "cancel",
+    "charged",
+    "cost",
+)
+_PAIN_CAT_RELIABILITY_KW = (
+    "broken",
+    "bug",
+    "crash",
+    "error",
+    "inaccurate",
+    "hallucinat",
+    "regression",
+    "stuck",
+    "freeze",
+    "fail",
+    "latency",
+    "unstable",
+)
+_PAIN_CAT_WORKFLOW_KW = (
+    "workflow",
+    "agent",
+    "harness",
+    "prompt",
+    "build",
+    "game",
+    "pipeline",
+    "automate",
+    "manual",
+    "tedious",
+    "export",
+    "alternative",
+    "setup",
+    "config",
+)
+
+
+def classify_pain_category(title: str, excerpt: str = "", subreddit: str = "") -> str:
+    """Classify a community pain point into a concise editorial friction category."""
+    sub_lower = str(subreddit or "").strip().lower()
+    combined = f"{title or ''} {excerpt or ''}".lower()
+
+    if sub_lower in ("r/mcp", "mcp") or any(kw in combined for kw in _PAIN_CAT_MCP_KW):
+        return "MCP & Tool Overhead"
+    if any(kw in combined for kw in _PAIN_CAT_TOKEN_KW):
+        return "Token & Context Bloat"
+    if any(kw in combined for kw in _PAIN_CAT_PRICING_KW):
+        return "Pricing & Billing Friction"
+    if any(kw in combined for kw in _PAIN_CAT_RELIABILITY_KW):
+        return "Reliability & Bug Friction"
+    if any(kw in combined for kw in _PAIN_CAT_WORKFLOW_KW):
+        return "Agent Workflow & Craft"
+    return "Community Friction"
+
 
 def contains_banned_cliche(text: str) -> list[str]:
     """Return any banned AI-cliché phrases present in ``text``."""

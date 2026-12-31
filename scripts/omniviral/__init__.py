@@ -45,6 +45,7 @@ from .renderer import MONID_STAR_PATH, render_editorial_html
 from .synthesis import (
     BANNED_AI_CLICHES,
     classify_hook_mechanism,
+    classify_pain_category,
     contains_banned_cliche,
     scrub_banned_cliches,
     synthesize_drafts,
@@ -52,7 +53,7 @@ from .synthesis import (
     synthesize_truth_matrix,
 )
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 __all__ = [
     "__version__",
@@ -93,6 +94,7 @@ __all__ = [
     "run_hunt_mode",
     "run_sweep",
     "classify_hook_mechanism",
+    "classify_pain_category",
     "contains_banned_cliche",
     "scrub_banned_cliches",
     "synthesize_drafts",
