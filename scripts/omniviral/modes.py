@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -26,6 +27,7 @@ from .synthesis import (
     synthesize_drafts,
     synthesize_opportunities,
     synthesize_truth_matrix,
+    truncate_clean,
 )
 
 SCHEMA_VERSION = "1.3.0"
@@ -46,6 +48,87 @@ def _has_meaningful_speech(text: str) -> bool:
     cleaned = _clean_speech_text(text)
     alnum_or_cjk = re.findall(r"[A-Za-z0-9\u4e00-\u9fff]", cleaned)
     return len(alnum_or_cjk) >= 6
+
+
+_SENTENCE_SPLIT_RE = re.compile(r"(?:[.!?。！？]|\.{3}|…)\s+")
+_ASCII_WORD_CHAR_RE = re.compile(r"[A-Za-z0-9'’]")
+
+
+def _split_opening_and_skeleton(
+    full_text: str,
+    *,
+    segments_texts: list[str] | None = None,
+    opening_chars: int = 240,
+    skeleton_chars: int = 360,
+    full_chars: int = 4000,
+) -> tuple[str, str, str]:
+    """Split transcript into (opening, skeleton, full) strictly on sentence/word boundaries (zero severed words)."""
+    clean_full = truncate_clean(full_text, full_chars)
+    if not clean_full:
+        return "", "", ""
+
+    # 1. If explicit segments exist, prefer whole-segment boundary that fits opening_chars while leaving tail for skeleton
+    if segments_texts and len(segments_texts) >= 2:
+        acc: list[str] = []
+        acc_len = 0
+        for idx, seg in enumerate(segments_texts):
+            if idx >= len(segments_texts) - 1 and acc:
+                break  # keep at least 1 segment for skeleton
+            cand_len = acc_len + (1 if acc else 0) + len(seg)
+            if cand_len <= opening_chars:
+                acc.append(seg)
+                acc_len = cand_len
+            else:
+                break
+        if acc and len(acc) < len(segments_texts) and acc_len >= min(70, opening_chars // 2):
+            opening = " ".join(acc).strip()
+            tail = " ".join(segments_texts[len(acc) :]).strip()
+            skeleton = truncate_clean(tail, skeleton_chars)
+            return opening, skeleton, clean_full
+
+    # 2. If full_text already fits opening_chars, split on internal sentence boundary if available
+    if len(clean_full) <= opening_chars:
+        matches = list(_SENTENCE_SPLIT_RE.finditer(clean_full))
+        if matches and len(clean_full) >= 90:
+            mid = len(clean_full) // 2
+            best = min(matches, key=lambda m: abs(m.end() - mid))
+            tail = clean_full[best.end() :].strip()
+            if tail and best.end() >= 30:
+                opening = clean_full[: best.end()].strip()
+                return opening, truncate_clean(tail, skeleton_chars), clean_full
+        return clean_full, truncate_clean(clean_full, skeleton_chars), clean_full
+
+    # 3. Full text exceeds opening_chars: prefer rightmost sentence boundary within opening_chars
+    sentence_boundaries = [
+        m.end() for m in _SENTENCE_SPLIT_RE.finditer(clean_full) if m.end() <= opening_chars
+    ]
+    good_sent = [pos for pos in sentence_boundaries if pos >= max(60, opening_chars // 3)]
+    if good_sent:
+        split_pos = good_sent[-1]
+        opening = clean_full[:split_pos].strip()
+        tail = clean_full[split_pos:].strip()
+        skeleton = truncate_clean(tail, skeleton_chars) if tail else truncate_clean(opening, skeleton_chars)
+        return opening, skeleton, clean_full
+
+    # 4. No sentence boundary in range: split cleanly on whitespace/word boundary (NEVER mid-word!)
+    budget = max(1, opening_chars - 1)  # reserve 1 char for ellipsis
+    split_pos = budget
+    if split_pos < len(clean_full) and _ASCII_WORD_CHAR_RE.match(clean_full[split_pos - 1]) and _ASCII_WORD_CHAR_RE.match(clean_full[split_pos]):
+        i = split_pos
+        while i > 0 and _ASCII_WORD_CHAR_RE.match(clean_full[i - 1]):
+            i -= 1
+        if i > 0:
+            split_pos = i
+
+    head = clean_full[:split_pos].rstrip(" \t\r\n,;:-—–/([{\"'\u2018\u201c.")
+    if not head:
+        head = clean_full[:budget].rstrip()
+    opening = f"{head}…"
+
+    # Advance skeleton start cleanly past whitespace so skeleton NEVER starts mid-word
+    tail = clean_full[split_pos:].lstrip(" \t\r\n,;:-—–")
+    skeleton = truncate_clean(tail, skeleton_chars) if tail else truncate_clean(opening, skeleton_chars)
+    return opening, skeleton, clean_full
 
 
 def extract_transcript_parts(
@@ -77,29 +160,25 @@ def extract_transcript_parts(
             full_text = " ".join(segments_texts).strip()
             if not _has_meaningful_speech(full_text):
                 return "", "", ""
-            opening_segs = segments_texts[:5]
-            opening = " ".join(opening_segs).strip()[:opening_chars]
-            rest_segs = segments_texts[5:16]
-            if rest_segs:
-                skeleton = " ".join(rest_segs).strip()[:skeleton_chars]
-            elif len(full_text) > len(opening):
-                skeleton = full_text[len(opening) :].strip()[:skeleton_chars]
-            else:
-                skeleton = opening[:skeleton_chars]
-            return opening, skeleton, full_text[:full_chars]
+            return _split_opening_and_skeleton(
+                full_text,
+                segments_texts=segments_texts,
+                opening_chars=opening_chars,
+                skeleton_chars=skeleton_chars,
+                full_chars=full_chars,
+            )
 
         # Alternate flat transcript keys
         for key in ("text", "transcript", "caption", "subtitles", "content"):
             val = transcript_obj.get(key)
             if isinstance(val, str) and _has_meaningful_speech(val):
                 full_text = _clean_speech_text(val)
-                opening = full_text[:opening_chars]
-                if len(full_text) > opening_chars:
-                    mid_start = min(opening_chars, max(0, len(full_text) // 4))
-                    skeleton = full_text[mid_start : mid_start + skeleton_chars].strip()
-                else:
-                    skeleton = opening[:skeleton_chars]
-                return opening, skeleton, full_text[:full_chars]
+                return _split_opening_and_skeleton(
+                    full_text,
+                    opening_chars=opening_chars,
+                    skeleton_chars=skeleton_chars,
+                    full_chars=full_chars,
+                )
             if isinstance(val, list):
                 joined = _clean_speech_text(
                     " ".join(
@@ -108,14 +187,20 @@ def extract_transcript_parts(
                     )
                 )
                 if _has_meaningful_speech(joined):
-                    opening = joined[:opening_chars]
-                    skeleton = joined[opening_chars : opening_chars + skeleton_chars].strip() or opening
-                    return opening, skeleton, joined[:full_chars]
+                    return _split_opening_and_skeleton(
+                        joined,
+                        opening_chars=opening_chars,
+                        skeleton_chars=skeleton_chars,
+                        full_chars=full_chars,
+                    )
     elif isinstance(transcript_obj, str) and _has_meaningful_speech(transcript_obj):
         full_text = _clean_speech_text(transcript_obj)
-        opening = full_text[:opening_chars]
-        skeleton = full_text[opening_chars : opening_chars + skeleton_chars].strip() or opening
-        return opening, skeleton, full_text[:full_chars]
+        return _split_opening_and_skeleton(
+            full_text,
+            opening_chars=opening_chars,
+            skeleton_chars=skeleton_chars,
+            full_chars=full_chars,
+        )
 
     return "", "", ""
 
@@ -152,13 +237,24 @@ def _normalize_reddit_url(url_val: object, permalink_val: object = None) -> str:
     return sanitize_url(raw)
 
 
+def _redact_nested_text(obj: Any) -> Any:
+    """Recursively redact secrets and local personal paths from persisted JSON structures."""
+    if isinstance(obj, str):
+        return redact_sensitive(obj)
+    if isinstance(obj, list):
+        return [_redact_nested_text(item) for item in obj]
+    if isinstance(obj, dict):
+        return {k: _redact_nested_text(v) for k, v in obj.items()}
+    return obj
+
+
 def _build_reddit_pain_points(posts: list[dict[str, Any]], run_id: str, limit: int = 5) -> list[dict[str, Any]]:
     pains: list[dict[str, Any]] = []
     for post in posts[:limit]:
         sub_raw = str(post.get("subreddit") or "AI").strip() or "AI"
         subreddit = sub_raw if sub_raw.startswith("r/") else f"r/{sub_raw}"
-        title = str(post.get("title") or "").strip()
-        excerpt = str(post.get("text") or post.get("selftext") or post.get("body") or "").strip()[:240]
+        title = truncate_clean(post.get("title") or "", 180)
+        excerpt = truncate_clean(post.get("text") or post.get("selftext") or post.get("body") or "", 240)
         pains.append(
             {
                 "subreddit": subreddit,
@@ -201,9 +297,9 @@ def _normalize_comment_records(
             {
                 "platform": platform,
                 "author": author,
-                "text": text[:360],
+                "text": truncate_clean(text, 360),
                 "likes": safe_int(comm.get("likes") if comm.get("likes") is not None else comm.get("score")),
-                "source_title": source_title[:120],
+                "source_title": truncate_clean(source_title, 160),
                 "source_url": clean_url,
                 "run_id": run_id,
             }
@@ -283,7 +379,7 @@ def _fetch_tiktok_hooks(
             run_id = tr_res.run_id
             from_cache = False
 
-        title = str(vid.get("text") or vid.get("title") or topic).strip()[:120]
+        title = truncate_clean(vid.get("text") or vid.get("title") or topic, 160)
         author_obj = vid.get("author")
         handle_raw = author_obj.get("handle") if isinstance(author_obj, dict) else author_obj
         handle = str(handle_raw or "creator").strip() or "creator"
@@ -377,7 +473,7 @@ def _fetch_youtube_hooks(
             run_id = tr_res.run_id
             from_cache = False
 
-        title = str(vid.get("title") or topic).strip()[:140]
+        title = truncate_clean(vid.get("title") or topic, 160)
         chan_obj = vid.get("channel")
         author_raw = chan_obj.get("name") if isinstance(chan_obj, dict) else chan_obj
         author = str(author_raw or "YouTube Creator").strip() or "YouTube Creator"
@@ -842,11 +938,18 @@ def run_sweep(
     is_demo: bool = False,
 ) -> Path:
     """Run a complete OmniViral sweep, perform billing audit, synthesize drafts, and persist JSON bundle."""
-    clean_topic = str(topic or "").strip()
+    clean_topic = redact_sensitive(str(topic or "").strip()).strip()
     if not clean_topic:
         raise ValueError("Topic must be a non-empty string.")
     if mode not in ("viral", "truth", "hunt"):
         raise ValueError(f"Unsupported mode {mode!r}; expected one of: viral, truth, hunt.")
+    if (
+        not isinstance(cache_ttl_hours, (int, float))
+        or isinstance(cache_ttl_hours, bool)
+        or not math.isfinite(cache_ttl_hours)
+        or cache_ttl_hours < 0.0
+    ):
+        raise ValueError("cache_ttl_hours must be a non-negative finite number.")
 
     started_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     active_client = client or MonidClient()
@@ -965,6 +1068,12 @@ def run_sweep(
                     f"approved budget cap ${pro_approval.max_cost_usd:.4f} ({bal_before} -> {bal_after})."
                 )
 
+    # Redact collected signal payloads before draft synthesis and bundle persistence
+    sweep_data.viral_hooks = _redact_nested_text(sweep_data.viral_hooks)
+    sweep_data.pain_points = _redact_nested_text(sweep_data.pain_points)
+    sweep_data.comments_evidence = _redact_nested_text(sweep_data.comments_evidence)
+    sweep_data.mode_insights = _redact_nested_text(sweep_data.mode_insights)
+
     finished_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     cache_summary: dict[str, Any] | None = None
     if cache is not None:
@@ -983,18 +1092,20 @@ def run_sweep(
             pro_enabled=pro_used,
             cost_anomaly=cost_anomaly,
             is_demo=is_demo,
-            ttl_hours=cache_ttl_hours,
+            ttl_hours=float(cache_ttl_hours),
             refresh_cache=refresh_cache,
             comments_by_source=sweep_data.comments_by_source,
         )
 
-    drafts = synthesize_drafts(
-        topic=clean_topic,
-        mode=mode,
-        viral_hooks=sweep_data.viral_hooks,
-        pain_points=sweep_data.pain_points,
-        mode_insights=sweep_data.mode_insights,
-        comments_evidence=sweep_data.comments_evidence,
+    drafts = _redact_nested_text(
+        synthesize_drafts(
+            topic=clean_topic,
+            mode=mode,
+            viral_hooks=sweep_data.viral_hooks,
+            pain_points=sweep_data.pain_points,
+            mode_insights=sweep_data.mode_insights,
+            comments_evidence=sweep_data.comments_evidence,
+        )
     )
 
     mode_label = (
@@ -1003,32 +1114,34 @@ def run_sweep(
         else "ZERO-COST HARD LOCK ($0.00)"
     )
 
-    bundle: dict[str, Any] = {
-        "schema_version": SCHEMA_VERSION,
-        "topic": clean_topic,
-        "mode": mode,
-        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
-        "billing_audit": {
-            "mode_label": mode_label,
-            "balance_before": bal_before,
-            "balance_after": bal_after,
-            "total_cost_usd": total_cost_display,
-            "total_calls": len(ledger),
-            "free_platforms": sweep_data.free_platforms,
-            "cost_anomaly": cost_anomaly,
-            "pro_enabled": pro_used,
-        },
-        "viral_hooks": sweep_data.viral_hooks,
-        "pain_points": sweep_data.pain_points,
-        "comments_evidence": sweep_data.comments_evidence,
-        "mode_insights": sweep_data.mode_insights,
-        "drafts": drafts,
-        "runs_ledger": ledger,
-        "warnings": [redact_sensitive(w) for w in active_client.get_warnings()],
-        "failures": active_client.get_failures(),
-    }
+    bundle: dict[str, Any] = _redact_nested_text(
+        {
+            "schema_version": SCHEMA_VERSION,
+            "topic": clean_topic,
+            "mode": mode,
+            "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+            "billing_audit": {
+                "mode_label": mode_label,
+                "balance_before": bal_before,
+                "balance_after": bal_after,
+                "total_cost_usd": total_cost_display,
+                "total_calls": len(ledger),
+                "free_platforms": sweep_data.free_platforms,
+                "cost_anomaly": cost_anomaly,
+                "pro_enabled": pro_used,
+            },
+            "viral_hooks": sweep_data.viral_hooks,
+            "pain_points": sweep_data.pain_points,
+            "comments_evidence": sweep_data.comments_evidence,
+            "mode_insights": sweep_data.mode_insights,
+            "drafts": drafts,
+            "runs_ledger": ledger,
+            "warnings": [redact_sensitive(w) for w in active_client.get_warnings()],
+            "failures": active_client.get_failures(),
+        }
+    )
     if cache_summary is not None:
-        bundle["cache_summary"] = cache_summary
+        bundle["cache_summary"] = _redact_nested_text(cache_summary)
 
     json_out = out_dir / "omniviral_bundle.json"
     json_out.write_text(json.dumps(bundle, ensure_ascii=False, indent=2), encoding="utf-8")

@@ -486,6 +486,257 @@ class TestCacheAndHistory(unittest.TestCase):
             self.assertNotIn(fake_secret, md_txt)
             self.assertNotIn(str(tmp_p), md_txt)
 
+    def test_v13_audit_p1_negative_version_readonly_db_corrupt_db_and_dir_guard(self) -> None:
+        parser = omniviral_cli.build_parser()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_p = Path(tmp)
+
+            # P1-1a: Negative user_version fails closed in BOTH RW and must_exist=True modes without mutating DB
+            neg_db = tmp_p / "neg_ver.sqlite"
+            conn = sqlite3.connect(str(neg_db))
+            conn.execute("PRAGMA user_version = -5")
+            conn.close()
+            with self.assertRaises(ValueError):
+                OmniViralCache(neg_db)
+            with self.assertRaises(ValueError):
+                OmniViralCache(neg_db, must_exist=True)
+            conn_chk = sqlite3.connect(str(neg_db))
+            self.assertEqual(conn_chk.execute("PRAGMA user_version").fetchone()[0], -5)
+            self.assertEqual(conn_chk.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall(), [])
+            conn_chk.close()
+
+            # P1-1b: Unrelated SQLite DB with user_version=1 is rejected by must_exist=True without mutation
+            unrelated_db = tmp_p / "unrelated.sqlite"
+            conn_u = sqlite3.connect(str(unrelated_db))
+            conn_u.execute("CREATE TABLE unrelated (id INTEGER PRIMARY KEY)")
+            conn_u.execute("PRAGMA user_version = 1")
+            conn_u.commit()
+            conn_u.close()
+            with self.assertRaises(ValueError):
+                OmniViralCache(unrelated_db, must_exist=True)
+            conn_u2 = sqlite3.connect(str(unrelated_db))
+            tables_u = {r[0] for r in conn_u2.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            conn_u2.close()
+            self.assertEqual(tables_u, {"unrelated"})
+
+            # P1-1c: Valid read-only (chmod 0444, DELETE journal mode) DB opens cleanly in history CLI
+            ro_db = tmp_p / "readonly.sqlite"
+            with OmniViralCache(ro_db) as rw_cache:
+                rw_cache.commit_sweep(
+                    topic="ReadOnlyTopic",
+                    mode="viral",
+                    started_at="2026-12-31T00:00:00Z",
+                    finished_at="2026-12-31T00:00:01Z",
+                    viral_hooks=[],
+                    pain_points=[],
+                    ledger=[],
+                    total_cost_usd=0.0,
+                    total_cost_display="$0.0000",
+                    balance_before="$5.00 USD",
+                    balance_after="$5.00 USD",
+                )
+            # Switch journal mode to DELETE so no -wal/-shm sidecars are needed when chmod 0444
+            conn_ro = sqlite3.connect(str(ro_db))
+            conn_ro.execute("PRAGMA journal_mode=DELETE")
+            conn_ro.close()
+            ro_db.chmod(0o444)
+            try:
+                out_ro = io.StringIO()
+                with redirect_stdout(out_ro):
+                    rc_ro = omniviral_cli.cmd_history(parser.parse_args(["history", "--db", str(ro_db)]))
+                self.assertEqual(rc_ro, 0)
+                self.assertIn("Sweep Runs    : 1", out_ro.getvalue())
+            finally:
+                ro_db.chmod(0o644)
+
+            # P1-2: Corrupt non-SQLite file and directory path fail cleanly with exit 1 (zero uncaught sqlite3 tracebacks)
+            corrupt_db = tmp_p / "corrupt.sqlite"
+            corrupt_db.write_text("NOT A SQLITE FILE AT ALL", encoding="utf-8")
+            err_h = io.StringIO()
+            with redirect_stderr(err_h):
+                rc_hc = omniviral_cli.cmd_history(parser.parse_args(["history", "--db", str(corrupt_db)]))
+            self.assertEqual(rc_hc, 1)
+            self.assertIn("[ERROR]", err_h.getvalue())
+
+            runner = FakeMonidRunner(topic_hint="CorruptSweep")
+            client = MonidClient(runner_fn=runner, sleep_fn=lambda _: None, which_fn=lambda _: "/usr/bin/monid")
+            err_s = io.StringIO()
+            with redirect_stderr(err_s):
+                rc_sc = omniviral_cli.cmd_sweep(
+                    parser.parse_args(
+                        ["sweep", "--topic", "CorruptSweep", "--out", str(tmp_p / "sw1"), "--cache-db", str(corrupt_db), "--skip-preflight"]
+                    ),
+                    client=client,
+                )
+            self.assertEqual(rc_sc, 1)
+            self.assertIn("[ERROR]", err_s.getvalue())
+
+            dir_as_db = tmp_p / "dir_as_db"
+            dir_as_db.mkdir()
+            err_d = io.StringIO()
+            with redirect_stderr(err_d):
+                rc_sd = omniviral_cli.cmd_sweep(
+                    parser.parse_args(
+                        ["sweep", "--topic", "DirSweep", "--out", str(tmp_p / "sw2"), "--cache-db", str(dir_as_db), "--skip-preflight"]
+                    ),
+                    client=client,
+                )
+            self.assertEqual(rc_sd, 1)
+            self.assertIn("[ERROR]", err_d.getvalue())
+
+    def test_v13_audit_p1_redaction_duplicate_cid_cross_mode_ttl_and_markdown_csv_edges(self) -> None:
+        # P1-3 & P2-5: Embedded secret in db_name (even _-prefixed), topic, hooks, and query_history match
+        fake_key = "monid" + "_" + "standaloneSecret999"
+        fake_mac = "/" + "Users" + "/victim_audit/secret.env"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_p = Path(tmp)
+            leaky_db = tmp_p / f"cache_{fake_key}.sqlite"
+            r_sec = FakeMonidRunner(topic_hint=f"Audit {fake_key} {fake_mac}")
+            c_sec = MonidClient(runner_fn=r_sec, sleep_fn=lambda _: None, which_fn=lambda _: "/usr/bin/monid")
+            with OmniViralCache(leaky_db) as cache:
+                self.assertNotIn(fake_key, cache.db_name)
+                b_path = run_sweep(
+                    f"Audit {fake_key} {fake_mac}",
+                    "viral",
+                    tmp_p / "sec_out",
+                    client=c_sec,
+                    skip_preflight=True,
+                    cache=cache,
+                )
+                raw_bundle = b_path.read_text(encoding="utf-8")
+                self.assertNotIn(fake_key, raw_bundle)
+                self.assertNotIn("victim_audit", raw_bundle)
+
+                # query_history with original unredacted topic matches redacted sweep_runs.topic
+                hist = cache.query_history(topic=f"Audit {fake_key} {fake_mac}")
+                self.assertEqual(hist["total_runs"], 1)
+                j_out = export_history_json(hist, tmp_p / "hist_clean.json")
+                self.assertNotIn(fake_key, j_out.read_text(encoding="utf-8"))
+
+            # P1-4: Duplicate canonical_id within one sweep never reverts seen_count downward or double-counts
+            with OmniViralCache(":memory:") as dup_cache:
+                base_hook = {
+                    "platform": "YouTube",
+                    "title": "Video A",
+                    "author": "Creator",
+                    "views": 1000,
+                    "likes": 50,
+                    "duration_sec": 60,
+                    "url": "https://www.youtube.com/watch?v=demoVid0001",
+                    "opening_transcript": "Opening A",
+                    "core_skeleton": "Skeleton A",
+                    "full_transcript": "Full A",
+                    "hook_type": "direct_value",
+                    "hook_mechanism": "Direct",
+                    "run_id": "01R1",
+                }
+                dup_cache.commit_sweep(
+                    topic="DupTopic",
+                    mode="viral",
+                    started_at="2026-12-30T00:00:00Z",
+                    finished_at="2026-12-30T00:00:01Z",
+                    viral_hooks=[dict(base_hook)],
+                    pain_points=[],
+                    ledger=[],
+                    total_cost_usd=0.0,
+                    total_cost_display="$0.0000",
+                    balance_before="$5.00 USD",
+                    balance_after="$5.00 USD",
+                )
+                dup_hooks = [
+                    dict(base_hook, url="https://youtu.be/demoVid0001?si=1", views=1500),
+                    dict(base_hook, url="https://www.youtube.com/watch?v=demoVid0001&t=10s", views=1500),
+                ]
+                cs_dup = dup_cache.commit_sweep(
+                    topic="DupTopic",
+                    mode="viral",
+                    started_at="2026-12-31T00:00:00Z",
+                    finished_at="2026-12-31T00:00:01Z",
+                    viral_hooks=dup_hooks,
+                    pain_points=[],
+                    ledger=[],
+                    total_cost_usd=0.0,
+                    total_cost_display="$0.0000",
+                    balance_before="$5.00 USD",
+                    balance_after="$5.00 USD",
+                )
+                self.assertEqual(dup_hooks[0]["seen_count"], 2)
+                self.assertEqual(dup_hooks[1]["seen_count"], 2)
+                self.assertEqual(cs_dup["updated_items"], 1)
+                with dup_cache._lock:
+                    row_sc = dup_cache._conn.execute(
+                        "SELECT seen_count FROM seen_items WHERE canonical_id = ?",
+                        ("youtube:demoVid0001",),
+                    ).fetchone()
+                self.assertEqual(row_sc["seen_count"], 2)
+
+            # P2-1: Cross-mode /hunt comment_source (views=0) -> first /viral hook uses baseline 0 delta
+            with OmniViralCache(tmp_p / "cross_mode.sqlite") as cm_cache:
+                r_h = FakeMonidRunner(topic_hint="CrossMode")
+                c_h = MonidClient(runner_fn=r_h, sleep_fn=lambda _: None, which_fn=lambda _: "/usr/bin/monid")
+                run_sweep("CrossMode", "hunt", tmp_p / "cm1", client=c_h, skip_preflight=True, cache=cm_cache)
+
+                r_v = FakeMonidRunner(topic_hint="CrossMode")
+                c_v = MonidClient(runner_fn=r_v, sleep_fn=lambda _: None, which_fn=lambda _: "/usr/bin/monid")
+                b_v = json.loads(
+                    run_sweep("CrossMode", "viral", tmp_p / "cm2", client=c_v, skip_preflight=True, cache=cm_cache).read_text(encoding="utf-8")
+                )
+                yt_hooks = [h for h in b_v["viral_hooks"] if h["platform"] == "YouTube"]
+                self.assertGreaterEqual(len(yt_hooks), 1)
+                self.assertEqual(yt_hooks[0]["views_delta"], 0)
+                self.assertEqual(yt_hooks[0]["likes_delta"], 0)
+                self.assertEqual(yt_hooks[0]["dedup_status"], "cached")
+
+            # P2-2: Python API rejects NaN/inf/negative/bool cache_ttl_hours
+            r_nan = FakeMonidRunner(topic_hint="BadTTL")
+            c_nan = MonidClient(runner_fn=r_nan, sleep_fn=lambda _: None, which_fn=lambda _: "/usr/bin/monid")
+            for bad_ttl in (float("nan"), float("inf"), float("-inf"), -1.0, True):
+                with self.assertRaises(ValueError):
+                    run_sweep("BadTTL", "viral", tmp_p / "nan_out", client=c_nan, skip_preflight=True, cache_ttl_hours=bad_ttl)  # type: ignore[arg-type]
+
+            # P2-3: CSV \v & \u00a0 neutralization + Markdown backslash-pipe escaping without table break
+            self.assertTrue(str(neutralize_csv_cell("\x0b=1+1")).startswith("'"))
+            self.assertTrue(str(neutralize_csv_cell("\u00a0+SUM(A1:A2)")).startswith("'"))
+            tricky_md = export_history_markdown(
+                {
+                    "db_name": "test.sqlite",
+                    "topic_filter": "",
+                    "total_runs": 1,
+                    "total_api_calls_saved": 0,
+                    "total_live_calls": 1,
+                    "total_new_items": 1,
+                    "total_updated_items": 0,
+                    "total_cached_items": 0,
+                    "cumulative_cost_display": "$0.0000",
+                    "cost_anomalies": 0,
+                    "runs": [],
+                    "item_deltas": [
+                        {
+                            "run_id": 1,
+                            "platform": "YouTube",
+                            "dedup_status": "new",
+                            "seen_count": 1,
+                            "title": "Prefix " + "x" * 78 + r" foo\|bar trailing words",
+                            "item_kind": "hook",
+                            "views": 100,
+                            "views_delta": 0,
+                            "score": 0,
+                            "score_delta": 0,
+                            "cache_hit": False,
+                        }
+                    ],
+                },
+                tmp_p / "tricky.md",
+            )
+            md_lines = tricky_md.read_text(encoding="utf-8").splitlines()
+            data_row = [ln for ln in md_lines if ln.startswith("| #1 |")][0]
+            # Unescaped pipes (not preceded by odd number of backslashes) must be exactly 9 for 8 columns
+            unescaped_pipes = [
+                idx for idx, ch in enumerate(data_row)
+                if ch == "|" and (len(data_row[:idx]) - len(data_row[:idx].rstrip("\\"))) % 2 == 0
+            ]
+            self.assertEqual(len(unescaped_pipes), 9)
+
 
 if __name__ == "__main__":
     unittest.main()

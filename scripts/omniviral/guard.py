@@ -930,8 +930,8 @@ def sanitize_url(url: object) -> str:
 
 
 _REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"(?<![A-Za-z0-9_])monid_[A-Za-z0-9._-]{8,}"), "[REDACTED_MONID_KEY]"),
-    (re.compile(r"(?<![A-Za-z0-9_])sk-[A-Za-z0-9._-]{8,}"), "[REDACTED_API_KEY]"),
+    (re.compile(r"(?<![A-Za-z0-9])monid_[A-Za-z0-9._-]{8,}"), "[REDACTED_MONID_KEY]"),
+    (re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9._-]{8,}"), "[REDACTED_API_KEY]"),
     (
         re.compile(r"(?i)\bBearer\s+(?:[A-Za-z0-9._~+/=-]{12,}|(?=[A-Za-z0-9._~+/=-]*[0-9._+/=-])[A-Za-z0-9._~+/=-]{8,})"),
         "Bearer [REDACTED_TOKEN]",

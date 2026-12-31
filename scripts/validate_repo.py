@@ -74,8 +74,8 @@ _FORBIDDEN_DOM_SINKS: tuple[str, ...] = (
 )
 
 _HYGIENE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("monid_key", re.compile(r"(?<![A-Za-z0-9_])monid_[A-Za-z0-9]{8,}")),
-    ("sk_key", re.compile(r"(?<![A-Za-z0-9_])sk-[A-Za-z0-9]{8,}")),
+    ("monid_key", re.compile(r"(?<![A-Za-z0-9])monid_[A-Za-z0-9._-]{8,}")),
+    ("sk_key", re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9._-]{8,}")),
     ("ghp_token", re.compile(r"(?<![A-Za-z0-9_])ghp_[A-Za-z0-9]{20,}")),
     ("private_key", re.compile(r"-----BEGIN " + r"[A-Z ]*PRIVATE KEY-----")),
     (
@@ -94,9 +94,9 @@ _DATA_ISLAND_RE = re.compile(
     r'<script id="omniviral-data" type="application/json">(.*?)</script>',
     flags=re.DOTALL,
 )
-_INLINE_EVENT_RE = re.compile(r"<[a-zA-Z][^>]*\son[a-zA-Z]+\s*=")
-_EXT_LINK_RE = re.compile(r'<link[^>]+href=["\']https?://', re.IGNORECASE)
-_EXT_SCRIPT_RE = re.compile(r'<script[^>]+src=["\']https?://', re.IGNORECASE)
+_INLINE_EVENT_RE = re.compile(r"<[a-zA-Z][^>]*[\s/]on[a-zA-Z]+\s*=", re.IGNORECASE)
+_EXT_LINK_RE = re.compile(r'<link[^>]+href=["\'](?:https?:)?//', re.IGNORECASE)
+_EXT_SCRIPT_RE = re.compile(r'<script[^>]+src=["\'](?:https?:)?//', re.IGNORECASE)
 _CSS_IMPORT_RE = re.compile(r"@import\s+url\(", re.IGNORECASE)
 _BTN_PRIMARY_RE = re.compile(r'class="[^"]*\bbtn-primary\b[^"]*"')
 

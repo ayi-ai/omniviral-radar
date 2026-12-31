@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sqlite3
 import sys
 import webbrowser
 from pathlib import Path
@@ -127,7 +128,7 @@ def cmd_demo(args: argparse.Namespace) -> int:
     topic = getattr(args, "topic", None) or DEFAULT_DEMO_TOPIC
     try:
         result = run_offline_demo(out_dir=out_dir, mode=mode, topic=topic)
-    except (OSError, ValueError, RuntimeError) as exc:
+    except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
         print(f"[ERROR] Offline demo failed: {redact_sensitive(exc)}", file=sys.stderr)
         return 1
 
@@ -158,11 +159,21 @@ def cmd_doctor(args: argparse.Namespace, *, client: MonidClient | None = None) -
 
 def cmd_sweep(args: argparse.Namespace, *, client: MonidClient | None = None) -> int:
     if getattr(args, "demo", False):
+        if (
+            getattr(args, "pro", False)
+            or getattr(args, "confirm_paid", False)
+            or getattr(args, "pro_endpoint", None) is not None
+        ):
+            print(
+                "[ERROR] --demo cannot be combined with --pro, --pro-endpoint, or --confirm-paid.",
+                file=sys.stderr,
+            )
+            return 2
         demo_out = Path(args.out) if getattr(args, "out", None) is not None else Path("./omniviral_demo")
         demo_topic = str(getattr(args, "topic", None) or "").strip() or DEFAULT_DEMO_TOPIC
         try:
             result = run_offline_demo(out_dir=demo_out, mode=args.mode, topic=demo_topic)
-        except (OSError, ValueError, RuntimeError) as exc:
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
             print(f"[ERROR] Offline demo failed: {redact_sensitive(exc)}", file=sys.stderr)
             return 1
         _print_demo_summary(result)
@@ -274,7 +285,7 @@ def cmd_sweep(args: argparse.Namespace, *, client: MonidClient | None = None) ->
                     cache_ttl_hours=cache_ttl,
                     refresh_cache=refresh_cache,
                 )
-    except (ZeroCostViolationError, RuntimeError, ValueError, OSError) as exc:
+    except (ZeroCostViolationError, RuntimeError, ValueError, OSError, sqlite3.Error) as exc:
         print(f"[ERROR] {redact_sensitive(exc)}", file=sys.stderr)
         return 1
 
@@ -309,7 +320,7 @@ def cmd_history(args: argparse.Namespace) -> int:
     try:
         with OmniViralCache(db_path, must_exist=True) as cache:
             history = cache.query_history(topic=getattr(args, "topic", None), limit=limit)
-    except (FileNotFoundError, ValueError, OSError) as exc:
+    except (FileNotFoundError, ValueError, OSError, sqlite3.Error) as exc:
         print(f"[ERROR] Failed to inspect history: {redact_sensitive(exc)}", file=sys.stderr)
         return 1
 

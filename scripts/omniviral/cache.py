@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse
 
 from .client import format_cost_usd, safe_int
 from .guard import redact_sensitive, sanitize_url
+from .synthesis import truncate_clean
 
 CACHE_SCHEMA_VERSION = 1
 DEFAULT_CACHE_TTL_HOURS = 168.0
@@ -350,14 +351,27 @@ def neutralize_csv_cell(value: Any) -> Any:
     text = redact_sensitive(str(value))
     if not text:
         return ""
-    if text[0] in _CSV_FORMULA_PREFIXES or text.lstrip(" \t\r\n")[:1] in ("=", "+", "-", "@"):
+    if text[0] in _CSV_FORMULA_PREFIXES or text.lstrip()[:1] in ("=", "+", "-", "@"):
         return f"'{text}"
     return text
 
 
-def _md_escape_cell(value: Any) -> str:
+def _md_escape_cell(value: Any, *, max_len: int | None = None) -> str:
     text = redact_sensitive(str(value if value is not None else ""))
-    return text.replace("|", "\\|").replace("\n", " ").replace("\r", " ").strip()
+    text = text.replace("\n", " ").replace("\r", " ").strip()
+    if max_len is not None:
+        text = truncate_clean(text, max_len)
+    return text.replace("\\", "\\\\").replace("|", "\\|")
+
+
+def _redact_obj(obj: Any) -> Any:
+    if isinstance(obj, str):
+        return redact_sensitive(obj)
+    if isinstance(obj, list):
+        return [_redact_obj(item) for item in obj]
+    if isinstance(obj, dict):
+        return {k: _redact_obj(v) for k, v in obj.items()}
+    return obj
 
 
 def _format_delta_str(delta: int) -> str:
@@ -375,7 +389,10 @@ class OmniViralCache:
         self._db_path_str = str(db_path)
         self._is_memory = self._db_path_str == ":memory:" or self._db_path_str.startswith("file::memory:")
         self._db_path: Path | None = None if self._is_memory else Path(self._db_path_str)
-        self._db_name = ":memory:" if self._is_memory else Path(self._db_path_str).name
+        self._db_name = ":memory:" if self._is_memory else redact_sensitive(Path(self._db_path_str).name)
+
+        if self._db_path is not None and self._db_path.is_dir():
+            raise ValueError(f"SQLite cache path is a directory, not a file: {self._db_name}")
 
         if must_exist and self._db_path is not None and not self._db_path.is_file():
             raise FileNotFoundError(f"SQLite cache database does not exist: {self._db_name}")
@@ -385,7 +402,11 @@ class OmniViralCache:
 
         self._lock = threading.RLock()
         self._closed = False
-        self._conn = sqlite3.connect(self._db_path_str, check_same_thread=False)
+        if must_exist and self._db_path is not None:
+            ro_uri = f"{self._db_path.resolve().as_uri()}?mode=ro"
+            self._conn = sqlite3.connect(ro_uri, uri=True, check_same_thread=False)
+        else:
+            self._conn = sqlite3.connect(self._db_path_str, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
 
         try:
@@ -405,29 +426,33 @@ class OmniViralCache:
 
     def _init_pragmas_and_schema(self, *, allow_create: bool) -> None:
         with self._lock:
-            if not self._is_memory:
-                self._conn.execute("PRAGMA journal_mode=WAL")
-            self._conn.execute("PRAGMA synchronous=NORMAL")
             self._conn.execute("PRAGMA busy_timeout=5000")
             self._conn.execute("PRAGMA foreign_keys=ON")
+            if allow_create:
+                if not self._is_memory:
+                    self._conn.execute("PRAGMA journal_mode=WAL")
+                self._conn.execute("PRAGMA synchronous=NORMAL")
 
             cur_ver = int(self._conn.execute("PRAGMA user_version").fetchone()[0])
-            if cur_ver > CACHE_SCHEMA_VERSION:
+            if cur_ver < 0 or cur_ver > CACHE_SCHEMA_VERSION:
                 raise ValueError(
                     f"Unsupported cache DB schema user_version={cur_ver} "
-                    f"(this OmniViral Radar build supports <= {CACHE_SCHEMA_VERSION})."
+                    f"(this OmniViral Radar build supports 0..{CACHE_SCHEMA_VERSION})."
                 )
-            if cur_ver == 0 and not allow_create:
-                # Verify tables exist or fail cleanly on uninitialized DB
+            if not allow_create:
                 tables = {
                     row[0]
                     for row in self._conn.execute(
                         "SELECT name FROM sqlite_master WHERE type='table'"
                     ).fetchall()
                 }
-                if not {"sweep_runs", "seen_items", "item_snapshots"}.issubset(tables):
+                if cur_ver != CACHE_SCHEMA_VERSION or not {
+                    "sweep_runs",
+                    "seen_items",
+                    "item_snapshots",
+                }.issubset(tables):
                     raise ValueError(
-                        f"Database {self._db_name} is missing OmniViral Radar schema tables."
+                        f"Database {self._db_name} is not a valid OmniViral Radar v{CACHE_SCHEMA_VERSION} cache."
                     )
                 return
 
@@ -571,7 +596,16 @@ class OmniViralCache:
         comments_by_source: dict[str, dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Atomically annotate collected hooks/pains with dedup status & deltas and commit to SQLite."""
-        clean_topic = redact_sensitive(str(topic or "").strip())
+        if (
+            not isinstance(ttl_hours, (int, float))
+            or isinstance(ttl_hours, bool)
+            or not math.isfinite(ttl_hours)
+            or ttl_hours < 0.0
+        ):
+            raise ValueError("ttl_hours must be a non-negative finite number.")
+        ttl_hours_f = float(ttl_hours)
+
+        clean_topic = redact_sensitive(str(topic or "").strip()).strip()
         clean_mode = str(mode or "viral").strip().lower()
         clean_started = str(started_at or _utc_now_iso())
         clean_finished = str(finished_at or _utc_now_iso())
@@ -632,7 +666,7 @@ class OmniViralCache:
                 cached_items = 0
                 seen_item_upserts: dict[str, dict[str, Any]] = {}
                 snapshot_inserts: list[dict[str, Any]] = []
-                handled_cids_in_run: set[str] = set()
+                handled_in_run: dict[str, dict[str, Any]] = {}
 
                 # 1. Process viral_hooks
                 for h, cid in zip(viral_hooks, hook_cids):
@@ -651,6 +685,17 @@ class OmniViralCache:
                         new_items += 1
                         continue
 
+                    # Duplicate canonical_id in the same sweep: preserve first occurrence's seen_count/status without double-counting or reverting
+                    if cid in handled_in_run:
+                        prior_in_run = handled_in_run[cid]
+                        h["canonical_id"] = cid
+                        h["dedup_status"] = prior_in_run["dedup_status"]
+                        h["seen_count"] = prior_in_run["seen_count"]
+                        h["cache_hit"] = is_hit or bool(prior_in_run["cache_hit"])
+                        h["views_delta"] = prior_in_run["views_delta"]
+                        h["likes_delta"] = prior_in_run["likes_delta"]
+                        continue
+
                     prev = existing_rows.get(cid)
                     if prev is None:
                         dedup_status = "new"
@@ -659,12 +704,17 @@ class OmniViralCache:
                         likes_delta = 0
                         new_items += 1
                     else:
+                        base_seen = max(1, safe_int(prev.get("seen_count", 1)))
+                        seen_count = base_seen + 1
                         prev_views = safe_int(prev.get("views", 0))
                         prev_likes = safe_int(prev.get("likes", 0))
-                        views_delta = views - prev_views
-                        likes_delta = likes - prev_likes
-                        base_seen = max(1, safe_int(prev.get("seen_count", 1)))
-                        seen_count = base_seen if cid in handled_cids_in_run else (base_seen + 1)
+                        # Cross-mode baseline: a video previously indexed only as /hunt comment_source (0 views/likes) starts clean at 0 delta
+                        if prev.get("item_kind") == "comment_source" and prev_views == 0 and prev_likes == 0:
+                            views_delta = 0
+                            likes_delta = 0
+                        else:
+                            views_delta = views - prev_views
+                            likes_delta = likes - prev_likes
                         if views_delta != 0 or likes_delta != 0 or refresh_cache:
                             dedup_status = "updated"
                             updated_items += 1
@@ -672,7 +722,15 @@ class OmniViralCache:
                             dedup_status = "cached"
                             cached_items += 1
 
-                    handled_cids_in_run.add(cid)
+                    handled_in_run[cid] = {
+                        "dedup_status": dedup_status,
+                        "seen_count": seen_count,
+                        "cache_hit": is_hit,
+                        "views_delta": views_delta,
+                        "likes_delta": likes_delta,
+                        "score_delta": 0,
+                        "comments_delta": 0,
+                    }
                     h["canonical_id"] = cid
                     h["dedup_status"] = dedup_status
                     h["seen_count"] = seen_count
@@ -764,6 +822,16 @@ class OmniViralCache:
                         new_items += 1
                         continue
 
+                    if cid in handled_in_run:
+                        prior_in_run = handled_in_run[cid]
+                        p["canonical_id"] = cid
+                        p["dedup_status"] = prior_in_run["dedup_status"]
+                        p["seen_count"] = prior_in_run["seen_count"]
+                        p["cache_hit"] = is_hit or bool(prior_in_run["cache_hit"])
+                        p["score_delta"] = prior_in_run["score_delta"]
+                        p["comments_delta"] = prior_in_run["comments_delta"]
+                        continue
+
                     prev = existing_rows.get(cid)
                     if prev is None:
                         dedup_status = "new"
@@ -777,7 +845,7 @@ class OmniViralCache:
                         score_delta = score - prev_score
                         comments_delta = comments_cnt - prev_comments
                         base_seen = max(1, safe_int(prev.get("seen_count", 1)))
-                        seen_count = base_seen if cid in handled_cids_in_run else (base_seen + 1)
+                        seen_count = base_seen + 1
                         if score_delta != 0 or comments_delta != 0 or refresh_cache:
                             dedup_status = "updated"
                             updated_items += 1
@@ -785,7 +853,15 @@ class OmniViralCache:
                             dedup_status = "cached"
                             cached_items += 1
 
-                    handled_cids_in_run.add(cid)
+                    handled_in_run[cid] = {
+                        "dedup_status": dedup_status,
+                        "seen_count": seen_count,
+                        "cache_hit": is_hit,
+                        "views_delta": 0,
+                        "likes_delta": 0,
+                        "score_delta": score_delta,
+                        "comments_delta": comments_delta,
+                    }
                     p["canonical_id"] = cid
                     p["dedup_status"] = dedup_status
                     p["seen_count"] = seen_count
@@ -1005,7 +1081,7 @@ class OmniViralCache:
         return {
             "enabled": True,
             "db_name": self._db_name,
-            "ttl_hours": ttl_hours,
+            "ttl_hours": ttl_hours_f,
             "cache_hits": cache_hits,
             "live_calls": live_calls,
             "api_calls_saved": cache_hits,
@@ -1023,7 +1099,7 @@ class OmniViralCache:
     ) -> dict[str, Any]:
         """Query sweep run history and item-level engagement deltas cleanly with parameterized SQL."""
         bounded_limit = max(1, min(int(limit), 500))
-        topic_clean = str(topic or "").strip()
+        topic_clean = redact_sensitive(str(topic or "").strip()).strip()
 
         with self._lock:
             if topic_clean:
@@ -1178,10 +1254,11 @@ class OmniViralCache:
 
 
 def export_history_json(history: dict[str, Any], out_path: Path | str) -> Path:
-    """Write structured history trend report as UTF-8 JSON."""
+    """Write structured history trend report as UTF-8 JSON (strictly redacted)."""
     target = Path(out_path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(history, ensure_ascii=False, indent=2), encoding="utf-8")
+    safe_history = _redact_obj(history)
+    target.write_text(json.dumps(safe_history, ensure_ascii=False, indent=2), encoding="utf-8")
     return target
 
 
@@ -1299,7 +1376,7 @@ def export_history_markdown(history: dict[str, Any], out_path: Path | str) -> Pa
             hit_cell = "CACHE_HIT" if d["cache_hit"] else "LIVE"
             lines.append(
                 f"| #{d['run_id']} | {_md_escape_cell(d['platform'])} | `{_md_escape_cell(d['dedup_status'].upper())}` | "
-                f"{d['seen_count']}× | {_md_escape_cell(d['title'])[:90]} | {views_cell} | {score_cell} | `{hit_cell}` |"
+                f"{d['seen_count']}× | {_md_escape_cell(d['title'], max_len=90)} | {views_cell} | {score_cell} | `{hit_cell}` |"
             )
     else:
         lines.append("| — | — | — | — | No item snapshots recorded | — | — | — |")
