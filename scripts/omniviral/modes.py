@@ -1,0 +1,711 @@
+"""Dedicated /viral, /truth, and /hunt sweep pipelines with bounded concurrency and full v1.0 schema compatibility.
+
+100% Python stdlib — zero external dependencies.
+"""
+from __future__ import annotations
+
+import json
+import re
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from .client import (
+    MonidClient,
+    format_cost_usd,
+    parse_balance_usd,
+    safe_int,
+)
+from .guard import ProApprovalToken, redact_sensitive, sanitize_url
+from .synthesis import (
+    classify_hook_mechanism,
+    synthesize_drafts,
+    synthesize_opportunities,
+    synthesize_truth_matrix,
+)
+
+SCHEMA_VERSION = "1.1.0"
+_NOISE_TAG_RE = re.compile(
+    r"\[(?:music|applause|laughter|silence|cheering|inaudible|sound|noise|bgm)\]|"
+    r"\((?:music|applause|laughter|silence)\)|♪|♫",
+    re.IGNORECASE,
+)
+
+
+def _clean_speech_text(raw: str) -> str:
+    cleaned = _NOISE_TAG_RE.sub(" ", str(raw or ""))
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
+def _has_meaningful_speech(text: str) -> bool:
+    cleaned = _clean_speech_text(text)
+    alnum_or_cjk = re.findall(r"[A-Za-z0-9\u4e00-\u9fff]", cleaned)
+    return len(alnum_or_cjk) >= 6
+
+
+def extract_transcript_parts(
+    transcript_obj: Any,
+    *,
+    opening_chars: int = 240,
+    skeleton_chars: int = 360,
+    full_chars: int = 4000,
+) -> tuple[str, str, str]:
+    """Extract ``(opening_transcript, core_skeleton, full_transcript)``, filtering noise-only transcripts."""
+    if not transcript_obj:
+        return "", "", ""
+
+    segments_texts: list[str] = []
+    if isinstance(transcript_obj, dict):
+        raw_segs = transcript_obj.get("segments")
+        if isinstance(raw_segs, list):
+            for seg in raw_segs:
+                if isinstance(seg, dict):
+                    seg_txt = _clean_speech_text(seg.get("text") or seg.get("content") or "")
+                    if seg_txt:
+                        segments_texts.append(seg_txt)
+                elif isinstance(seg, str):
+                    seg_txt = _clean_speech_text(seg)
+                    if seg_txt:
+                        segments_texts.append(seg_txt)
+
+        if segments_texts:
+            full_text = " ".join(segments_texts).strip()
+            if not _has_meaningful_speech(full_text):
+                return "", "", ""
+            opening_segs = segments_texts[:5]
+            opening = " ".join(opening_segs).strip()[:opening_chars]
+            rest_segs = segments_texts[5:16]
+            if rest_segs:
+                skeleton = " ".join(rest_segs).strip()[:skeleton_chars]
+            elif len(full_text) > len(opening):
+                skeleton = full_text[len(opening) :].strip()[:skeleton_chars]
+            else:
+                skeleton = opening[:skeleton_chars]
+            return opening, skeleton, full_text[:full_chars]
+
+        # Alternate flat transcript keys
+        for key in ("text", "transcript", "caption", "subtitles", "content"):
+            val = transcript_obj.get(key)
+            if isinstance(val, str) and _has_meaningful_speech(val):
+                full_text = _clean_speech_text(val)
+                opening = full_text[:opening_chars]
+                if len(full_text) > opening_chars:
+                    mid_start = min(opening_chars, max(0, len(full_text) // 4))
+                    skeleton = full_text[mid_start : mid_start + skeleton_chars].strip()
+                else:
+                    skeleton = opening[:skeleton_chars]
+                return opening, skeleton, full_text[:full_chars]
+            if isinstance(val, list):
+                joined = _clean_speech_text(
+                    " ".join(
+                        (item.get("text") or "") if isinstance(item, dict) else str(item)
+                        for item in val
+                    )
+                )
+                if _has_meaningful_speech(joined):
+                    opening = joined[:opening_chars]
+                    skeleton = joined[opening_chars : opening_chars + skeleton_chars].strip() or opening
+                    return opening, skeleton, joined[:full_chars]
+    elif isinstance(transcript_obj, str) and _has_meaningful_speech(transcript_obj):
+        full_text = _clean_speech_text(transcript_obj)
+        opening = full_text[:opening_chars]
+        skeleton = full_text[opening_chars : opening_chars + skeleton_chars].strip() or opening
+        return opening, skeleton, full_text[:full_chars]
+
+    return "", "", ""
+
+
+def _extract_dict_list(payload: Any, keys: tuple[str, ...]) -> list[dict[str, Any]]:
+    if not isinstance(payload, dict):
+        return []
+    for key in keys:
+        val = payload.get(key)
+        if isinstance(val, list):
+            return [item for item in val if isinstance(item, dict)]
+    return []
+
+
+def _extract_videos(payload: Any) -> list[dict[str, Any]]:
+    return _extract_dict_list(payload, ("videos", "items", "results", "data"))
+
+
+def _extract_posts(payload: Any) -> list[dict[str, Any]]:
+    return _extract_dict_list(payload, ("posts", "items", "results", "data"))
+
+
+def _extract_comments(payload: Any) -> list[dict[str, Any]]:
+    return _extract_dict_list(payload, ("comments", "items", "results", "data"))
+
+
+def _build_reddit_pain_points(posts: list[dict[str, Any]], run_id: str, limit: int = 5) -> list[dict[str, Any]]:
+    pains: list[dict[str, Any]] = []
+    for post in posts[:limit]:
+        sub_raw = str(post.get("subreddit") or "AI").strip()
+        subreddit = sub_raw if sub_raw.startswith("r/") else f"r/{sub_raw}"
+        pains.append(
+            {
+                "subreddit": subreddit,
+                "title": str(post.get("title") or "").strip(),
+                "excerpt": str(post.get("text") or post.get("selftext") or post.get("body") or "").strip()[:240],
+                "score": safe_int(post.get("likes") if post.get("likes") is not None else post.get("score")),
+                "comments": safe_int(
+                    post.get("comments") if post.get("comments") is not None else post.get("numComments")
+                ),
+                "url": sanitize_url(post.get("url") or post.get("permalink")),
+                "run_id": run_id,
+            }
+        )
+    return pains
+
+
+def _normalize_comment_records(
+    raw_comments: list[dict[str, Any]],
+    *,
+    platform: str,
+    source_title: str,
+    source_url: str,
+    run_id: str,
+    limit: int = 8,
+) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    clean_url = sanitize_url(source_url)
+    for comm in raw_comments[:limit]:
+        text = str(comm.get("text") or comm.get("body") or comm.get("content") or "").strip()
+        if not text:
+            continue
+        author_raw = comm.get("author")
+        if isinstance(author_raw, dict):
+            author = str(author_raw.get("handle") or author_raw.get("name") or "user")
+        else:
+            author = str(author_raw or "user")
+        items.append(
+            {
+                "platform": platform,
+                "author": author,
+                "text": text[:360],
+                "likes": safe_int(comm.get("likes") if comm.get("likes") is not None else comm.get("score")),
+                "source_title": source_title[:120],
+                "source_url": clean_url,
+                "run_id": run_id,
+            }
+        )
+    return items
+
+
+@dataclass
+class ModeSweepData:
+    """Normalized results returned by a mode pipeline."""
+
+    viral_hooks: list[dict[str, Any]] = field(default_factory=list)
+    pain_points: list[dict[str, Any]] = field(default_factory=list)
+    comments_evidence: list[dict[str, Any]] = field(default_factory=list)
+    mode_insights: dict[str, Any] = field(default_factory=dict)
+    free_platforms: list[str] = field(default_factory=lambda: ["Reddit", "TikTok", "YouTube"])
+
+
+def _fetch_tiktok_hooks(
+    client: MonidClient,
+    topic: str,
+    raw_dir: Path,
+    *,
+    max_hooks: int = 2,
+) -> list[dict[str, Any]]:
+    hooks: list[dict[str, Any]] = []
+    search_res = client.call_free_endpoint(
+        "/free/tiktok/search",
+        {"query": topic, "limit": 6, "sortBy": "most-liked"},
+        raw_dir,
+        "01_tiktok_search",
+    )
+    if search_res.status != "COMPLETED":
+        client.add_warning(f"TikTok search degraded ({search_res.status}); continuing with remaining platforms.")
+        return hooks
+
+    videos = _extract_videos(search_res.payload)
+    for idx, vid in enumerate(videos[:4], 1):
+        if len(hooks) >= max_hooks or client.quota_tripped:
+            break
+        v_url = str(vid.get("url") or vid.get("id") or "").strip()
+        if not v_url:
+            continue
+        tr_res = client.call_free_endpoint(
+            "/free/tiktok/transcript",
+            {"video": v_url},
+            raw_dir,
+            f"02_tk_tr_{idx}",
+        )
+        if tr_res.status == "NOT_FOUND_404":
+            client.add_warning(f"TikTok candidate #{idx} returned 404 ($0.0000); skipped to next candidate.")
+            continue
+        if tr_res.status != "COMPLETED":
+            continue
+        opening, skeleton, full_txt = extract_transcript_parts(tr_res.payload)
+        if not opening:
+            client.add_warning(f"TikTok candidate #{idx} had empty or music-only transcript; skipped.")
+            continue
+
+        title = str(vid.get("text") or vid.get("title") or topic).strip()[:120]
+        author_obj = vid.get("author")
+        handle = author_obj.get("handle", "creator") if isinstance(author_obj, dict) else str(author_obj or "creator")
+        views = safe_int(vid.get("views"))
+        likes = safe_int(vid.get("likes"))
+        dur = safe_int(vid.get("durationSeconds") if vid.get("durationSeconds") is not None else vid.get("duration"))
+        hook_type, hook_mech = classify_hook_mechanism(opening, title=title, views=views, duration_sec=dur)
+        hooks.append(
+            {
+                "platform": "TikTok",
+                "title": title,
+                "author": handle if handle.startswith("@") else f"@{handle}",
+                "views": views,
+                "likes": likes,
+                "duration_sec": dur,
+                "url": sanitize_url(v_url),
+                "opening_transcript": opening,
+                "core_skeleton": skeleton,
+                "full_transcript": full_txt,
+                "hook_type": hook_type,
+                "hook_mechanism": hook_mech,
+                "run_id": tr_res.run_id,
+            }
+        )
+    return hooks
+
+
+def _fetch_youtube_hooks(
+    client: MonidClient,
+    query: str,
+    topic: str,
+    raw_dir: Path,
+    *,
+    search_tag: str,
+    tr_tag_prefix: str,
+    max_hooks: int = 2,
+    max_candidates: int = 4,
+    team: str | None = None,
+) -> list[dict[str, Any]]:
+    hooks: list[dict[str, Any]] = []
+    search_res = client.call_free_endpoint(
+        "/free/youtube/search",
+        {"query": query, "limit": 6},
+        raw_dir,
+        search_tag,
+    )
+    if search_res.status != "COMPLETED":
+        client.add_warning(f"YouTube search degraded ({search_res.status}); continuing with remaining platforms.")
+        return hooks
+
+    videos = sorted(_extract_videos(search_res.payload), key=lambda x: safe_int(x.get("views")), reverse=True)
+    for idx, vid in enumerate(videos[:max_candidates], 1):
+        if len(hooks) >= max_hooks or client.quota_tripped:
+            break
+        v_url = str(vid.get("url") or vid.get("id") or "").strip()
+        if not v_url:
+            continue
+        tr_res = client.call_free_endpoint(
+            "/free/youtube/transcript",
+            {"video": v_url},
+            raw_dir,
+            f"{tr_tag_prefix}_{idx}",
+        )
+        if tr_res.status == "NOT_FOUND_404":
+            client.add_warning(f"YouTube candidate #{idx} returned 404 ($0.0000); skipped to next candidate.")
+            continue
+        if tr_res.status != "COMPLETED":
+            continue
+        opening, skeleton, full_txt = extract_transcript_parts(tr_res.payload)
+        if not opening:
+            client.add_warning(f"YouTube candidate #{idx} had empty or music-only transcript; skipped.")
+            continue
+
+        title = str(vid.get("title") or topic).strip()[:140]
+        chan_obj = vid.get("channel")
+        author = chan_obj.get("name", "YouTube Creator") if isinstance(chan_obj, dict) else str(chan_obj or "YouTube Creator")
+        views = safe_int(vid.get("views"))
+        likes = safe_int(vid.get("likes"))
+        dur = safe_int(vid.get("durationSeconds") if vid.get("durationSeconds") is not None else vid.get("duration"))
+        hook_type, hook_mech = classify_hook_mechanism(opening, title=title, views=views, duration_sec=dur)
+        hook_item: dict[str, Any] = {
+            "platform": "YouTube",
+            "title": title,
+            "author": author,
+            "views": views,
+            "likes": likes,
+            "duration_sec": dur,
+            "url": sanitize_url(v_url),
+            "opening_transcript": opening,
+            "core_skeleton": skeleton,
+            "full_transcript": full_txt,
+            "hook_type": hook_type,
+            "hook_mechanism": hook_mech,
+            "run_id": tr_res.run_id,
+        }
+        if team:
+            hook_item["team"] = team
+        hooks.append(hook_item)
+    return hooks
+
+
+def _fetch_reddit_pains(
+    client: MonidClient,
+    query: str,
+    raw_dir: Path,
+    *,
+    tag: str,
+    limit: int = 8,
+    max_posts: int = 5,
+    fetch_top_comments: int = 0,
+    comment_tag_prefix: str = "rd_comments",
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    rd_res = client.call_free_endpoint(
+        "/free/reddit/search",
+        {"query": query, "sort": "top", "postedWithin": "this-month", "limit": limit},
+        raw_dir,
+        tag,
+    )
+    if rd_res.status != "COMPLETED":
+        client.add_warning(f"Reddit search degraded ({rd_res.status}); continuing with remaining platforms.")
+        return [], []
+
+    posts = _extract_posts(rd_res.payload)
+    pains = _build_reddit_pain_points(posts, rd_res.run_id, limit=max_posts)
+    comments_out: list[dict[str, Any]] = []
+
+    if fetch_top_comments > 0:
+        for idx, post in enumerate(posts[:fetch_top_comments], 1):
+            if client.quota_tripped:
+                break
+            p_url = str(post.get("url") or post.get("permalink") or post.get("id") or "").strip()
+            if not p_url:
+                continue
+            c_res = client.call_free_endpoint(
+                "/free/reddit/comments",
+                {"post": p_url, "limit": 10},
+                raw_dir,
+                f"{comment_tag_prefix}_{idx}",
+            )
+            if c_res.status == "COMPLETED":
+                raw_comms = _extract_comments(c_res.payload)
+                comments_out.extend(
+                    _normalize_comment_records(
+                        raw_comms,
+                        platform="Reddit",
+                        source_title=str(post.get("title") or ""),
+                        source_url=p_url,
+                        run_id=c_res.run_id,
+                        limit=6,
+                    )
+                )
+    return pains, comments_out
+
+
+def run_viral_mode(client: MonidClient, topic: str, raw_dir: Path) -> ModeSweepData:
+    """``/viral`` pipeline: bounded parallel TikTok + YouTube (up to 2 transcripts each) + Reddit top pains."""
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        fut_tk = pool.submit(_fetch_tiktok_hooks, client, topic, raw_dir, max_hooks=2)
+        fut_yt = pool.submit(
+            _fetch_youtube_hooks,
+            client,
+            topic,  # Neutral query (no hardcoded 'workflow' bias)
+            topic,
+            raw_dir,
+            search_tag="03_youtube_search",
+            tr_tag_prefix="04_yt_tr",
+            max_hooks=2,
+            max_candidates=4,
+        )
+        fut_rd = pool.submit(
+            _fetch_reddit_pains,
+            client,
+            topic,
+            raw_dir,
+            tag="05_reddit_search",
+            limit=8,
+            max_posts=5,
+        )
+        tk_hooks = fut_tk.result()
+        yt_hooks = fut_yt.result()
+        rd_pains, _ = fut_rd.result()
+
+    return ModeSweepData(
+        viral_hooks=tk_hooks + yt_hooks,
+        pain_points=rd_pains,
+        comments_evidence=[],
+        mode_insights={},
+        free_platforms=["Reddit", "TikTok", "YouTube"],
+    )
+
+
+def run_truth_mode(client: MonidClient, topic: str, raw_dir: Path) -> ModeSweepData:
+    """``/truth`` pipeline: Blue (2–3 YouTube review transcripts) vs Red (Reddit critique + top comments). Skips TikTok."""
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fut_blue = pool.submit(
+            _fetch_youtube_hooks,
+            client,
+            f"{topic} review",
+            topic,
+            raw_dir,
+            search_tag="01_truth_yt_search",
+            tr_tag_prefix="02_truth_yt_tr",
+            max_hooks=3,
+            max_candidates=5,
+            team="blue",
+        )
+        fut_red = pool.submit(
+            _fetch_reddit_pains,
+            client,
+            f"{topic} problem issue token alternative",
+            raw_dir,
+            tag="03_truth_rd_search",
+            limit=8,
+            max_posts=5,
+            fetch_top_comments=2,
+            comment_tag_prefix="04_truth_rd_comments",
+        )
+        blue_hooks = fut_blue.result()
+        red_pains, red_comments = fut_red.result()
+
+    truth_matrix = synthesize_truth_matrix(topic, blue_hooks, red_pains, red_comments)
+    return ModeSweepData(
+        viral_hooks=blue_hooks,
+        pain_points=red_pains,
+        comments_evidence=red_comments,
+        mode_insights={"truth_matrix": truth_matrix},
+        free_platforms=["YouTube", "Reddit"],
+    )
+
+
+def _fetch_youtube_comments_lane(client: MonidClient, topic: str, raw_dir: Path) -> list[dict[str, Any]]:
+    comments: list[dict[str, Any]] = []
+    search_res = client.call_free_endpoint(
+        "/free/youtube/search",
+        {"query": f"{topic} tool alternative", "limit": 5},
+        raw_dir,
+        "02_hunt_yt_search",
+    )
+    if search_res.status != "COMPLETED":
+        client.add_warning(f"YouTube search degraded in /hunt ({search_res.status}).")
+        return comments
+
+    videos = sorted(_extract_videos(search_res.payload), key=lambda x: safe_int(x.get("views")), reverse=True)
+    for idx, vid in enumerate(videos[:2], 1):
+        if client.quota_tripped:
+            break
+        v_url = str(vid.get("url") or vid.get("id") or "").strip()
+        if not v_url:
+            continue
+        c_res = client.call_free_endpoint(
+            "/free/youtube/comments",
+            {"video": v_url, "limit": 12},
+            raw_dir,
+            f"03_hunt_yt_comments_{idx}",
+        )
+        if c_res.status == "COMPLETED":
+            comments.extend(
+                _normalize_comment_records(
+                    _extract_comments(c_res.payload),
+                    platform="YouTube",
+                    source_title=str(vid.get("title") or topic),
+                    source_url=v_url,
+                    run_id=c_res.run_id,
+                    limit=8,
+                )
+            )
+    return comments
+
+
+def _fetch_tiktok_comments_lane(client: MonidClient, topic: str, raw_dir: Path) -> list[dict[str, Any]]:
+    comments: list[dict[str, Any]] = []
+    search_res = client.call_free_endpoint(
+        "/free/tiktok/search",
+        {"query": f"{topic} tool", "limit": 5, "sortBy": "most-liked"},
+        raw_dir,
+        "04_hunt_tk_search",
+    )
+    if search_res.status != "COMPLETED":
+        client.add_warning(f"TikTok search degraded in /hunt ({search_res.status}).")
+        return comments
+
+    videos = _extract_videos(search_res.payload)
+    for idx, vid in enumerate(videos[:2], 1):
+        if client.quota_tripped:
+            break
+        v_url = str(vid.get("url") or vid.get("id") or "").strip()
+        if not v_url:
+            continue
+        c_res = client.call_free_endpoint(
+            "/free/tiktok/comments",
+            {"video": v_url, "limit": 12},
+            raw_dir,
+            f"05_hunt_tk_comments_{idx}",
+        )
+        if c_res.status == "COMPLETED":
+            comments.extend(
+                _normalize_comment_records(
+                    _extract_comments(c_res.payload),
+                    platform="TikTok",
+                    source_title=str(vid.get("text") or vid.get("title") or topic),
+                    source_url=v_url,
+                    run_id=c_res.run_id,
+                    limit=8,
+                )
+            )
+    return comments
+
+
+def run_hunt_mode(client: MonidClient, topic: str, raw_dir: Path) -> ModeSweepData:
+    """``/hunt`` pipeline: Reddit buying-intent search + YouTube & TikTok comments (skips video transcripts)."""
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        fut_rd = pool.submit(
+            _fetch_reddit_pains,
+            client,
+            f"{topic} willing to pay alternative manual workflow any tool",
+            raw_dir,
+            tag="01_hunt_rd_search",
+            limit=10,
+            max_posts=6,
+        )
+        fut_yt = pool.submit(_fetch_youtube_comments_lane, client, topic, raw_dir)
+        fut_tk = pool.submit(_fetch_tiktok_comments_lane, client, topic, raw_dir)
+
+        rd_pains, _ = fut_rd.result()
+        yt_comments = fut_yt.result()
+        tk_comments = fut_tk.result()
+
+    all_comments = yt_comments + tk_comments
+    opportunities = synthesize_opportunities(topic, rd_pains, all_comments)
+    return ModeSweepData(
+        viral_hooks=[],
+        pain_points=rd_pains,
+        comments_evidence=all_comments,
+        mode_insights={"opportunities": opportunities},
+        free_platforms=["Reddit", "YouTube", "TikTok"],
+    )
+
+
+def run_sweep(
+    topic: str,
+    mode: str,
+    out_dir: Path,
+    *,
+    client: MonidClient | None = None,
+    skip_preflight: bool = False,
+    pro_approval: ProApprovalToken | None = None,
+    pro_body: dict[str, Any] | None = None,
+) -> Path:
+    """Run a complete OmniViral sweep, perform billing audit, synthesize drafts, and persist JSON bundle."""
+    if mode not in ("viral", "truth", "hunt"):
+        raise ValueError(f"Unsupported mode {mode!r}; expected one of: viral, truth, hunt.")
+
+    active_client = client or MonidClient()
+    if not skip_preflight:
+        pre = active_client.preflight_check()
+        if not pre.ok:
+            raise RuntimeError(f"Monid preflight failed: {pre.message} {pre.guidance}".strip())
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    raw_dir = out_dir / "raw_runs"
+    bal_before = active_client.get_balance()
+
+    if mode == "viral":
+        sweep_data = run_viral_mode(active_client, topic, raw_dir)
+    elif mode == "truth":
+        sweep_data = run_truth_mode(active_client, topic, raw_dir)
+    else:
+        sweep_data = run_hunt_mode(active_client, topic, raw_dir)
+
+    pro_used = False
+    if pro_approval is not None:
+        body = pro_body if pro_body is not None else {"query": topic, "limit": 10}
+        pro_res = active_client.call_pro_endpoint(
+            pro_approval.provider,
+            pro_approval.endpoint,
+            body,
+            raw_dir,
+            "90_pro_expansion",
+            approval_token=pro_approval,
+        )
+        pro_used = True
+        sweep_data.mode_insights["pro_expansion"] = {
+            "provider": pro_approval.provider,
+            "endpoint": pro_approval.endpoint,
+            "status": pro_res.status,
+            "run_id": pro_res.run_id,
+            "cost": pro_res.cost_display,
+            "cost_usd": pro_res.cost_usd,
+            "has_payload": pro_res.payload is not None,
+        }
+
+    bal_after = active_client.get_balance()
+    ledger = active_client.get_ledger()
+
+    # Honest real cost computation from ledger entries
+    known_costs = [entry["cost_usd"] for entry in ledger if isinstance(entry.get("cost_usd"), (int, float))]
+    unknown_cost_exists = any("cost_usd" not in entry for entry in ledger)
+    total_cost_float = sum(known_costs) if known_costs else (0.0 if not unknown_cost_exists else None)
+
+    bal_before_num = parse_balance_usd(bal_before)
+    bal_after_num = parse_balance_usd(bal_after)
+    cost_anomaly = any(bool(entry.get("cost_anomaly")) for entry in ledger)
+
+    if not pro_used:
+        if total_cost_float is not None and total_cost_float > 1e-9:
+            cost_anomaly = True
+            active_client.add_warning(
+                f"COST_ANOMALY: Zero-Cost sweep accumulated non-zero cost {format_cost_usd(total_cost_float)}."
+            )
+        if (
+            bal_before_num is not None
+            and bal_after_num is not None
+            and abs(bal_before_num - bal_after_num) > 1e-9
+        ):
+            cost_anomaly = True
+            active_client.add_warning(
+                f"COST_ANOMALY: Wallet balance drifted during Zero-Cost sweep ({bal_before} -> {bal_after})."
+            )
+
+    drafts = synthesize_drafts(
+        topic=topic,
+        mode=mode,
+        viral_hooks=sweep_data.viral_hooks,
+        pain_points=sweep_data.pain_points,
+        mode_insights=sweep_data.mode_insights,
+        comments_evidence=sweep_data.comments_evidence,
+    )
+
+    mode_label = (
+        f"PRO EXPANSION APPROVED ({pro_approval.provider} {pro_approval.endpoint})"
+        if pro_used and pro_approval is not None
+        else "ZERO-COST HARD LOCK ($0.00)"
+    )
+
+    bundle: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "topic": topic,
+        "mode": mode,
+        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "billing_audit": {
+            "mode_label": mode_label,
+            "balance_before": bal_before,
+            "balance_after": bal_after,
+            "total_cost_usd": format_cost_usd(total_cost_float),
+            "total_calls": len(ledger),
+            "free_platforms": sweep_data.free_platforms,
+            "cost_anomaly": cost_anomaly,
+            "pro_enabled": pro_used,
+        },
+        "viral_hooks": sweep_data.viral_hooks,
+        "pain_points": sweep_data.pain_points,
+        "comments_evidence": sweep_data.comments_evidence,
+        "mode_insights": sweep_data.mode_insights,
+        "drafts": drafts,
+        "runs_ledger": ledger,
+        "warnings": [redact_sensitive(w) for w in active_client.get_warnings()],
+        "failures": active_client.get_failures(),
+    }
+
+    json_out = out_dir / "omniviral_bundle.json"
+    json_out.write_text(json.dumps(bundle, ensure_ascii=False, indent=2), encoding="utf-8")
+    return json_out

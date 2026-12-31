@@ -2,7 +2,7 @@
 name: omniviral-radar
 description: Zero-cost global viral hook & pain-point intelligence radar powered by Monid Free Social API (Reddit, TikTok, YouTube at $0.00/call), with optional pay-per-call expansion for X, Douyin low-fan viral boards, Xiaohongshu, Bilibili, and WeChat OA. Extracts video spoken transcripts & raw community pain points, then compiles ready-to-shoot drafts for X, Xiaohongshu, and Douyin plus a local editorial HTML dashboard.
 metadata:
-  version: "1.0.0"
+  version: "1.1.0"
   author: "AYi (@AYi_AInotes)"
   license: "MIT"
 ---
@@ -23,6 +23,8 @@ metadata:
 
 ```bash
 NO_COLOR=1 monid whoami
+# 或直接运行内置体检命令：
+python3 scripts/omniviral_cli.py doctor
 ```
 
 - 若提示未安装 `monid`：先引导用户运行官方接入指令 `set up https://monid.ai/SKILL.md`（或 `npm install -g @monid-ai/cli@latest`）。
@@ -72,7 +74,7 @@ NO_COLOR=1 monid whoami
 
 仅当用户明确要求**直接抓取国内平台或 X 原生实时数据**（如传入 `--pro` 或点名“抓抖音低粉爆款 / 搜小红书对标笔记 / 查 X 高赞推文”）时启用：
 
-1. **强制先报价后执行（Pre-Flight Quote Gate）**：先运行 `monid inspect` 核实实时单价并告知用户预估花费（通常单次仅 `$0.0004 ~ $0.008`，约几厘至几分钱人民币），**未经用户明确同意严禁发起付费 `monid run`**：
+1. **强制先报价后执行（Pre-Flight Quote Gate）**：默认 `--pro` 未传 `--confirm-paid` 时仅执行只读 `monid inspect` 报价（`0` 次付费 `monid run`），核实实时单价不超过 `--max-cost-usd` 预算上限并经用户明确同意后再按次调用（通常单次仅 `$0.0004 ~ $0.008`，约几厘至几分钱人民币）：
    - **X (Twitter)**：`anyapi` `/twitter.search`（支持 `min_faves:`、`since:`、`from:` 高级语法，约 `$0.0004–$0.0007/call`）
    - **抖音 (Douyin)**：`everyinfra` `/douyin/billboard_low_fan_explosion`（抖音低粉爆款榜，`$0.000806/call`）+ `/douyin/transcript`（抖音视频逐字稿，`$0.000556/call`）
    - **小红书 (Xiaohongshu)**：`everyinfra` `/xiaohongshu/search`（20 篇/页，`$0.005556/call`）+ `/xiaohongshu/note`（读全文，`$0.005556/call`）
