@@ -140,10 +140,20 @@ def _extract_comments(payload: Any) -> list[dict[str, Any]]:
     return _extract_dict_list(payload, ("comments", "items", "results", "data"))
 
 
+def _normalize_reddit_url(url_val: object, permalink_val: object = None) -> str:
+    candidate = url_val if isinstance(url_val, str) and url_val.strip() else permalink_val
+    if not isinstance(candidate, str):
+        return "#"
+    raw = candidate.strip()
+    if raw.startswith("/r/"):
+        raw = f"https://www.reddit.com{raw}"
+    return sanitize_url(raw)
+
+
 def _build_reddit_pain_points(posts: list[dict[str, Any]], run_id: str, limit: int = 5) -> list[dict[str, Any]]:
     pains: list[dict[str, Any]] = []
     for post in posts[:limit]:
-        sub_raw = str(post.get("subreddit") or "AI").strip()
+        sub_raw = str(post.get("subreddit") or "AI").strip() or "AI"
         subreddit = sub_raw if sub_raw.startswith("r/") else f"r/{sub_raw}"
         pains.append(
             {
@@ -154,7 +164,7 @@ def _build_reddit_pain_points(posts: list[dict[str, Any]], run_id: str, limit: i
                 "comments": safe_int(
                     post.get("comments") if post.get("comments") is not None else post.get("numComments")
                 ),
-                "url": sanitize_url(post.get("url") or post.get("permalink")),
+                "url": _normalize_reddit_url(post.get("url"), post.get("permalink")),
                 "run_id": run_id,
             }
         )
@@ -171,16 +181,17 @@ def _normalize_comment_records(
     limit: int = 8,
 ) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
-    clean_url = sanitize_url(source_url)
+    clean_url = _normalize_reddit_url(source_url) if platform == "Reddit" else sanitize_url(source_url)
     for comm in raw_comments[:limit]:
         text = str(comm.get("text") or comm.get("body") or comm.get("content") or "").strip()
         if not text:
             continue
         author_raw = comm.get("author")
         if isinstance(author_raw, dict):
-            author = str(author_raw.get("handle") or author_raw.get("name") or "user")
+            author_val = author_raw.get("handle") or author_raw.get("name")
+            author = str(author_val or "user").strip() or "user"
         else:
-            author = str(author_raw or "user")
+            author = str(author_raw or "user").strip() or "user"
         items.append(
             {
                 "platform": platform,
@@ -249,7 +260,8 @@ def _fetch_tiktok_hooks(
 
         title = str(vid.get("text") or vid.get("title") or topic).strip()[:120]
         author_obj = vid.get("author")
-        handle = author_obj.get("handle", "creator") if isinstance(author_obj, dict) else str(author_obj or "creator")
+        handle_raw = author_obj.get("handle") if isinstance(author_obj, dict) else author_obj
+        handle = str(handle_raw or "creator").strip() or "creator"
         views = safe_int(vid.get("views"))
         likes = safe_int(vid.get("likes"))
         dur = safe_int(vid.get("durationSeconds") if vid.get("durationSeconds") is not None else vid.get("duration"))
@@ -322,7 +334,8 @@ def _fetch_youtube_hooks(
 
         title = str(vid.get("title") or topic).strip()[:140]
         chan_obj = vid.get("channel")
-        author = chan_obj.get("name", "YouTube Creator") if isinstance(chan_obj, dict) else str(chan_obj or "YouTube Creator")
+        author_raw = chan_obj.get("name") if isinstance(chan_obj, dict) else chan_obj
+        author = str(author_raw or "YouTube Creator").strip() or "YouTube Creator"
         views = safe_int(vid.get("views"))
         likes = safe_int(vid.get("likes"))
         dur = safe_int(vid.get("durationSeconds") if vid.get("durationSeconds") is not None else vid.get("duration"))
@@ -377,9 +390,10 @@ def _fetch_reddit_pains(
         for idx, post in enumerate(posts[:fetch_top_comments], 1):
             if client.quota_tripped:
                 break
-            p_url = str(post.get("url") or post.get("permalink") or post.get("id") or "").strip()
-            if not p_url:
+            p_url_raw = str(post.get("url") or post.get("permalink") or post.get("id") or "").strip()
+            if not p_url_raw:
                 continue
+            p_url = f"https://www.reddit.com{p_url_raw}" if p_url_raw.startswith("/r/") else p_url_raw
             c_res = client.call_free_endpoint(
                 "/free/reddit/comments",
                 {"post": p_url, "limit": 10},
@@ -596,6 +610,9 @@ def run_sweep(
     pro_body: dict[str, Any] | None = None,
 ) -> Path:
     """Run a complete OmniViral sweep, perform billing audit, synthesize drafts, and persist JSON bundle."""
+    clean_topic = str(topic or "").strip()
+    if not clean_topic:
+        raise ValueError("Topic must be a non-empty string.")
     if mode not in ("viral", "truth", "hunt"):
         raise ValueError(f"Unsupported mode {mode!r}; expected one of: viral, truth, hunt.")
 
@@ -610,15 +627,15 @@ def run_sweep(
     bal_before = active_client.get_balance()
 
     if mode == "viral":
-        sweep_data = run_viral_mode(active_client, topic, raw_dir)
+        sweep_data = run_viral_mode(active_client, clean_topic, raw_dir)
     elif mode == "truth":
-        sweep_data = run_truth_mode(active_client, topic, raw_dir)
+        sweep_data = run_truth_mode(active_client, clean_topic, raw_dir)
     else:
-        sweep_data = run_hunt_mode(active_client, topic, raw_dir)
+        sweep_data = run_hunt_mode(active_client, clean_topic, raw_dir)
 
     pro_used = False
     if pro_approval is not None:
-        body = pro_body if pro_body is not None else {"query": topic, "limit": 10}
+        body = pro_body if pro_body is not None else {"query": clean_topic, "limit": 10}
         pro_res = active_client.call_pro_endpoint(
             pro_approval.provider,
             pro_approval.endpoint,
@@ -641,17 +658,36 @@ def run_sweep(
     bal_after = active_client.get_balance()
     ledger = active_client.get_ledger()
 
-    # Honest real cost computation from ledger entries
-    known_costs = [entry["cost_usd"] for entry in ledger if isinstance(entry.get("cost_usd"), (int, float))]
-    unknown_cost_exists = any("cost_usd" not in entry for entry in ledger)
-    total_cost_float = sum(known_costs) if known_costs else (0.0 if not unknown_cost_exists else None)
+    # Honest real cost computation from ledger entries (never hide UNKNOWN behind exact "$0.0000")
+    known_costs = [
+        entry["cost_usd"]
+        for entry in ledger
+        if isinstance(entry.get("cost_usd"), (int, float)) and not isinstance(entry.get("cost_usd"), bool)
+    ]
+    unknown_cost_exists = any(
+        entry.get("status") != "CIRCUIT_OPEN" and "cost_usd" not in entry
+        for entry in ledger
+    )
+    if unknown_cost_exists:
+        total_cost_float = sum(known_costs) if known_costs else None
+        total_cost_display = (
+            f"{format_cost_usd(total_cost_float)}+ (UNKNOWN)"
+            if total_cost_float is not None
+            else "UNKNOWN"
+        )
+        active_client.add_warning(
+            "One or more calls had unknown billing status (timeout/error); total cost cannot be certified exact."
+        )
+    else:
+        total_cost_float = sum(known_costs) if known_costs else 0.0
+        total_cost_display = format_cost_usd(total_cost_float)
 
     bal_before_num = parse_balance_usd(bal_before)
     bal_after_num = parse_balance_usd(bal_after)
     cost_anomaly = any(bool(entry.get("cost_anomaly")) for entry in ledger)
 
     if not pro_used:
-        if total_cost_float is not None and total_cost_float > 1e-9:
+        if total_cost_float is not None and abs(total_cost_float) > 1e-9:
             cost_anomaly = True
             active_client.add_warning(
                 f"COST_ANOMALY: Zero-Cost sweep accumulated non-zero cost {format_cost_usd(total_cost_float)}."
@@ -665,9 +701,18 @@ def run_sweep(
             active_client.add_warning(
                 f"COST_ANOMALY: Wallet balance drifted during Zero-Cost sweep ({bal_before} -> {bal_after})."
             )
+    elif pro_approval is not None:
+        if bal_before_num is not None and bal_after_num is not None:
+            wallet_spend = bal_before_num - bal_after_num
+            if wallet_spend > pro_approval.max_cost_usd + 1e-9:
+                cost_anomaly = True
+                active_client.add_warning(
+                    f"COST_ANOMALY: Pro sweep wallet balance drop {format_cost_usd(wallet_spend)} exceeded "
+                    f"approved budget cap ${pro_approval.max_cost_usd:.4f} ({bal_before} -> {bal_after})."
+                )
 
     drafts = synthesize_drafts(
-        topic=topic,
+        topic=clean_topic,
         mode=mode,
         viral_hooks=sweep_data.viral_hooks,
         pain_points=sweep_data.pain_points,
@@ -683,14 +728,14 @@ def run_sweep(
 
     bundle: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
-        "topic": topic,
+        "topic": clean_topic,
         "mode": mode,
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "billing_audit": {
             "mode_label": mode_label,
             "balance_before": bal_before,
             "balance_after": bal_after,
-            "total_cost_usd": format_cost_usd(total_cost_float),
+            "total_cost_usd": total_cost_display,
             "total_calls": len(ledger),
             "free_platforms": sweep_data.free_platforms,
             "cost_anomaly": cost_anomaly,

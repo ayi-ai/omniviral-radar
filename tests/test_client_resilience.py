@@ -7,8 +7,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.omniviral.client import MonidClient, safe_int, safe_json_loads
-from scripts.omniviral.guard import redact_sensitive
+from scripts.omniviral.client import (
+    MonidClient,
+    format_cost_usd,
+    parse_balance_usd,
+    safe_float,
+    safe_int,
+    safe_json_loads,
+)
+from scripts.omniviral.guard import approve_pro_quote, redact_sensitive
 from scripts.omniviral.modes import extract_transcript_parts, run_sweep
 from tests.fixtures import FakeMonidRunner
 
@@ -282,6 +289,211 @@ class TestClientResilience(unittest.TestCase):
             persisted = bundle_path.read_text(encoding="utf-8")
             for sensitive in (fake_monid, fake_sk, "eyJhbGciOiJIUzI1NiJ9", "alice_demo", "bob_demo", "carol_demo"):
                 self.assertNotIn(sensitive, persisted)
+
+    def test_p1_1_mixed_zero_and_unknown_cost_never_reports_exact_zero(self) -> None:
+        def _pro_timeout(cmd, subcmd, provider, endpoint, body, out_path, save_path, call_num):
+            if subcmd == "run" and provider == "anyapi":
+                raise subprocess.TimeoutExpired(cmd=cmd, timeout=65.0)
+            return None
+
+        runner = FakeMonidRunner(topic_hint="MixedCost", custom_handler=_pro_timeout)
+        client = MonidClient(runner_fn=runner, sleep_fn=lambda _: None, which_fn=lambda _: "/usr/bin/monid")
+        quote = client.quote_pro_endpoint("anyapi", "/twitter.search", max_cost_usd=0.01)
+        token = approve_pro_quote(quote, confirmed=True)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle_path = run_sweep(
+                "MixedCost", "viral", Path(tmp), client=client, skip_preflight=True, pro_approval=token
+            )
+            bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
+            self.assertNotEqual(bundle["billing_audit"]["total_cost_usd"], "$0.0000")
+            self.assertIn("UNKNOWN", bundle["billing_audit"]["total_cost_usd"])
+            self.assertTrue(any("unknown billing status" in w.lower() for w in bundle["warnings"]))
+
+    def test_p1_2_nullable_nested_fields_and_relative_reddit_permalink(self) -> None:
+        def _null_fields_handler(cmd, subcmd, provider, endpoint, body, out_path, save_path, call_num):
+            if subcmd == "run" and endpoint == "/free/tiktok/search":
+                data = {
+                    "videos": [
+                        {
+                            "id": "tk-null",
+                            "url": "https://www.tiktok.com/@anon/video/1001",
+                            "text": "Null author test",
+                            "author": {"handle": None},
+                            "views": 1000,
+                            "likes": 50,
+                        }
+                    ]
+                }
+                meta = {"runId": "01NULLTK", "status": "COMPLETED", "costUsd": 0.0}
+                if out_path:
+                    out_path.write_text(json.dumps(data), encoding="utf-8")
+                if save_path:
+                    save_path.write_text(json.dumps(meta), encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(meta), "")
+            if subcmd == "run" and endpoint == "/free/youtube/search":
+                data = {
+                    "videos": [
+                        {
+                            "id": "yt-null",
+                            "url": "https://www.youtube.com/watch?v=demoVid0001",
+                            "title": "Null channel test",
+                            "channel": {"name": None},
+                            "views": 5000,
+                            "likes": 100,
+                        }
+                    ]
+                }
+                meta = {"runId": "01NULLYT", "status": "COMPLETED", "costUsd": 0.0}
+                if out_path:
+                    out_path.write_text(json.dumps(data), encoding="utf-8")
+                if save_path:
+                    save_path.write_text(json.dumps(meta), encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(meta), "")
+            if subcmd == "run" and endpoint == "/free/reddit/search":
+                data = {
+                    "posts": [
+                        {
+                            "subreddit": None,
+                            "title": "Relative permalink post",
+                            "text": "Testing relative reddit permalink normalization.",
+                            "likes": 42,
+                            "comments": 7,
+                            "permalink": "/r/python/comments/abc123/relative_post/",
+                        }
+                    ]
+                }
+                meta = {"runId": "01NULLRD", "status": "COMPLETED", "costUsd": 0.0}
+                if out_path:
+                    out_path.write_text(json.dumps(data), encoding="utf-8")
+                if save_path:
+                    save_path.write_text(json.dumps(meta), encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(meta), "")
+            return None
+
+        runner = FakeMonidRunner(topic_hint="NullSafety", custom_handler=_null_fields_handler)
+        client = MonidClient(runner_fn=runner, sleep_fn=lambda _: None, which_fn=lambda _: "/usr/bin/monid")
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle_path = run_sweep("NullSafety", "viral", Path(tmp), client=client, skip_preflight=True)
+            bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
+
+        tk_hooks = [h for h in bundle["viral_hooks"] if h["platform"] == "TikTok"]
+        yt_hooks = [h for h in bundle["viral_hooks"] if h["platform"] == "YouTube"]
+        self.assertEqual(tk_hooks[0]["author"], "@creator")
+        self.assertEqual(yt_hooks[0]["author"], "YouTube Creator")
+        self.assertEqual(bundle["pain_points"][0]["subreddit"], "r/AI")
+        self.assertEqual(
+            bundle["pain_points"][0]["url"],
+            "https://www.reddit.com/r/python/comments/abc123/relative_post/",
+        )
+
+    def test_p1_3_pro_wallet_balance_drift_over_budget_triggers_cost_anomaly(self) -> None:
+        def _omit_cost_pro(cmd, subcmd, provider, endpoint, body, out_path, save_path, call_num):
+            if subcmd == "run" and provider == "anyapi":
+                meta = {"runId": "01PRODRIFT", "status": "COMPLETED"}  # omits costUsd
+                if out_path:
+                    out_path.write_text(json.dumps({"items": []}), encoding="utf-8")
+                if save_path:
+                    save_path.write_text(json.dumps(meta), encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(meta), "")
+            return None
+
+        runner = FakeMonidRunner(
+            topic_hint="ProDrift",
+            balance_sequence=["$5.00 USD", "$0.00 USD"],
+            custom_handler=_omit_cost_pro,
+        )
+        client = MonidClient(runner_fn=runner, sleep_fn=lambda _: None, which_fn=lambda _: "/usr/bin/monid")
+        quote = client.quote_pro_endpoint("anyapi", "/twitter.search", max_cost_usd=0.01)
+        token = approve_pro_quote(quote, confirmed=True)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle_path = run_sweep(
+                "ProDrift", "viral", Path(tmp), client=client, skip_preflight=True, pro_approval=token
+            )
+            bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
+            self.assertTrue(bundle["billing_audit"]["cost_anomaly"])
+            self.assertTrue(any("COST_ANOMALY" in w and "$5.0000" in w for w in bundle["warnings"]))
+
+    def test_p1_4_benign_message_field_does_not_fail_completed_call(self) -> None:
+        def _benign_msg(cmd, subcmd, provider, endpoint, body, out_path, save_path, call_num):
+            if subcmd == "run" and endpoint == "/free/reddit/search":
+                meta = {"runId": "01MSGOK", "status": "COMPLETED", "costUsd": 0, "message": "Completed successfully"}
+                data = {
+                    "message": "ok",
+                    "posts": [{"subreddit": "python", "title": "Clean post", "likes": 12, "comments": 2, "url": "https://reddit.com/r/python/1"}],
+                }
+                if out_path:
+                    out_path.write_text(json.dumps(data), encoding="utf-8")
+                if save_path:
+                    save_path.write_text(json.dumps(meta), encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(meta), "")
+            return None
+
+        runner = FakeMonidRunner(topic_hint="BenignMsg", custom_handler=_benign_msg)
+        client = MonidClient(runner_fn=runner, sleep_fn=lambda _: None, which_fn=lambda _: "/usr/bin/monid")
+        with tempfile.TemporaryDirectory() as tmp:
+            res = client.call_free_endpoint("/free/reddit/search", {"query": "BenignMsg"}, Path(tmp), "msg_ok")
+            self.assertEqual(res.status, "COMPLETED")
+            self.assertEqual(len(res.payload["posts"]), 1)
+
+    def test_p1_5_negative_usd_parsing_formatting_and_negative_cost_anomaly(self) -> None:
+        self.assertEqual(safe_float("-$5.00"), -5.0)
+        self.assertEqual(safe_float("$-0.05"), -0.05)
+        self.assertEqual(parse_balance_usd("-$5.00 USD"), -5.0)
+        self.assertEqual(format_cost_usd(-0.05), "-$0.0500")
+
+        def _neg_cost(cmd, subcmd, provider, endpoint, body, out_path, save_path, call_num):
+            if subcmd == "run":
+                meta = {"runId": "01NEG", "status": "COMPLETED", "costUsd": -0.05}
+                if out_path:
+                    out_path.write_text(json.dumps({"posts": []}), encoding="utf-8")
+                if save_path:
+                    save_path.write_text(json.dumps(meta), encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(meta), "")
+            return None
+
+        runner = FakeMonidRunner(custom_handler=_neg_cost)
+        client = MonidClient(runner_fn=runner, sleep_fn=lambda _: None, which_fn=lambda _: "/usr/bin/monid")
+        with tempfile.TemporaryDirectory() as tmp:
+            res = client.call_free_endpoint("/free/reddit/search", {"query": "neg"}, Path(tmp), "neg_cost")
+            self.assertTrue(res.cost_anomaly)
+            self.assertEqual(res.cost_display, "-$0.0500")
+            self.assertTrue(any("COST_ANOMALY" in w for w in client.get_warnings()))
+
+    def test_p1_6_circuit_breaker_rechecked_inside_429_retry_loop(self) -> None:
+        def _always_429(cmd, subcmd, provider, endpoint, body, out_path, save_path, call_num):
+            if subcmd == "run":
+                return subprocess.CompletedProcess(cmd, 1, "", "HTTP 429 Too Many Requests")
+            return None
+
+        runner = FakeMonidRunner(custom_handler=_always_429)
+        client: MonidClient
+
+        def _trip_during_sleep(_sec: float) -> None:
+            # Simulate sibling thread tripping quota circuit breaker while we are sleeping before retry
+            with client._lock:
+                client._quota_tripped = True
+
+        client = MonidClient(
+            runner_fn=runner,
+            sleep_fn=_trip_during_sleep,
+            which_fn=lambda _: "/usr/bin/monid",
+            max_retries=2,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            res = client.call_free_endpoint("/free/tiktok/search", {"query": "x"}, Path(tmp), "cb_retry")
+            self.assertEqual(res.status, "CIRCUIT_OPEN")
+            # Only attempt 0 executed; attempt 1 was blocked by re-checked circuit breaker
+            self.assertEqual(runner.call_count, 1)
+
+    def test_p2_empty_topic_rejected_cleanly(self) -> None:
+        runner = FakeMonidRunner()
+        client = MonidClient(runner_fn=runner, sleep_fn=lambda _: None, which_fn=lambda _: "/usr/bin/monid")
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                run_sweep("   \t\n  ", "viral", Path(tmp), client=client, skip_preflight=True)
+        self.assertEqual(runner.call_count, 0)
 
 
 if __name__ == "__main__":

@@ -54,6 +54,25 @@ class TestCLIIntegrationAndHygiene(unittest.TestCase):
             self.assertIn("Claude Code", content)
             self.assertIn("$0.0000", content)
 
+            # P2: render-report handles missing / corrupt JSON cleanly with non-zero exit code
+            err_buf = io.StringIO()
+            with redirect_stderr(err_buf):
+                rc_missing = omniviral_cli.cmd_render_report(
+                    parser.parse_args(["render-report", "--data", str(Path(tmp) / "nope.json"), "--out", str(out_html)])
+                )
+            self.assertEqual(rc_missing, 1)
+            self.assertIn("[ERROR]", err_buf.getvalue())
+
+            bad_json = Path(tmp) / "corrupt.json"
+            bad_json.write_text("{broken json", encoding="utf-8")
+            err_buf2 = io.StringIO()
+            with redirect_stderr(err_buf2):
+                rc_corrupt = omniviral_cli.cmd_render_report(
+                    parser.parse_args(["render-report", "--data", str(bad_json), "--out", str(out_html)])
+                )
+            self.assertEqual(rc_corrupt, 1)
+            self.assertIn("[ERROR]", err_buf2.getvalue())
+
     def test_doctor_subcommand_ready_and_missing(self) -> None:
         parser = omniviral_cli.build_parser()
         args = parser.parse_args(["doctor"])
@@ -226,6 +245,55 @@ class TestCLIIntegrationAndHygiene(unittest.TestCase):
             self.assertEqual(bundle["billing_audit"]["total_cost_usd"], "$0.0007")
             self.assertEqual(bundle["mode_insights"]["pro_expansion"]["provider"], "anyapi")
             self.assertEqual(bundle["mode_insights"]["pro_expansion"]["cost"], "$0.0007")
+
+        # 5. P0-2 CLI regression: unparseable/empty `monid inspect` fails closed even with --confirm-paid (0 paid runs)
+        def _empty_inspect(cmd, subcmd, provider, endpoint, body, out_path, save_path, call_num):
+            if subcmd == "inspect":
+                return subprocess.CompletedProcess(cmd, 0, "{}", "")
+            return None
+
+        runner_fail_closed = FakeMonidRunner(custom_handler=_empty_inspect)
+        client_fail_closed = MonidClient(
+            runner_fn=runner_fail_closed, sleep_fn=lambda _: None, which_fn=lambda _: "/usr/bin/monid"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            args_fc = parser.parse_args(
+                [
+                    "sweep",
+                    "--topic",
+                    "AI Coding",
+                    "--out",
+                    tmp,
+                    "--pro",
+                    "--pro-endpoint",
+                    "anyapi:/twitter.search",
+                    "--max-cost-usd",
+                    "0.01",
+                    "--confirm-paid",
+                ]
+            )
+            err_fc = io.StringIO()
+            with redirect_stderr(err_fc):
+                rc_fc = omniviral_cli.cmd_sweep(args_fc, client=client_fail_closed)
+            self.assertEqual(rc_fc, 2)
+            self.assertIn("[PRO QUOTE ERROR]", err_fc.getvalue())
+            paid_runs = [c for c in runner_fail_closed.calls if c["subcommand"] == "run" and c["provider"] != "sft"]
+            self.assertEqual(len(paid_runs), 0)
+
+        # 6. P2 CLI regression: whitespace-only --topic exits 2 with 0 subprocess calls
+        runner_empty_topic = FakeMonidRunner()
+        client_empty_topic = MonidClient(
+            runner_fn=runner_empty_topic, sleep_fn=lambda _: None, which_fn=lambda _: "/usr/bin/monid"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            err_et = io.StringIO()
+            with redirect_stderr(err_et):
+                rc_et = omniviral_cli.cmd_sweep(
+                    parser.parse_args(["sweep", "--topic", "   ", "--out", tmp]),
+                    client=client_empty_topic,
+                )
+            self.assertEqual(rc_et, 2)
+            self.assertEqual(runner_empty_topic.call_count, 0)
 
     def _assert_clean_text(self, text: str, label: str) -> None:
         # Match actual literal tokens/paths (not regex character-class definitions like r"/Users/[^/")

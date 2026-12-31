@@ -98,6 +98,11 @@ def cmd_doctor(args: argparse.Namespace, *, client: MonidClient | None = None) -
 
 
 def cmd_sweep(args: argparse.Namespace, *, client: MonidClient | None = None) -> int:
+    topic = str(getattr(args, "topic", "") or "").strip()
+    if not topic:
+        print("[ERROR] --topic must be a non-empty string.", file=sys.stderr)
+        return 2
+
     active_client = client or MonidClient()
     out_dir = Path(args.out)
     pro_approval: ProApprovalToken | None = None
@@ -166,7 +171,7 @@ def cmd_sweep(args: argparse.Namespace, *, client: MonidClient | None = None) ->
 
     try:
         json_p = run_sweep(
-            topic=args.topic,
+            topic=topic,
             mode=args.mode,
             out_dir=out_dir,
             client=active_client,
@@ -188,10 +193,18 @@ def cmd_sweep(args: argparse.Namespace, *, client: MonidClient | None = None) ->
 
 
 def cmd_render_report(args: argparse.Namespace) -> int:
-    data = json.loads(Path(args.data).read_text(encoding="utf-8"))
-    out_p = Path(args.out)
-    out_p.parent.mkdir(parents=True, exist_ok=True)
-    out_p.write_text(render_editorial_html(data), encoding="utf-8")
+    try:
+        data_path = Path(args.data)
+        raw = data_path.read_text(encoding="utf-8")
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError("Input bundle JSON must be a top-level JSON object.")
+        out_p = Path(args.out)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(render_editorial_html(data), encoding="utf-8")
+    except (OSError, ValueError, TypeError) as exc:
+        print(f"[ERROR] Failed to render report: {redact_sensitive(exc)}", file=sys.stderr)
+        return 1
     print(f"[OK] Rendered editorial HTML dashboard -> {out_p}")
     return 0
 

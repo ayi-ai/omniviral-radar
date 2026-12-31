@@ -4,8 +4,11 @@ from __future__ import annotations
 import json
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from scripts import omniviral_cli
 from scripts.omniviral import guard
@@ -16,8 +19,10 @@ from scripts.omniviral.guard import (
     ProQuote,
     ZeroCostGuard,
     ZeroCostViolationError,
+    _ProExecutionLease,
     approve_pro_quote,
     assert_zero_cost_endpoint,
+    get_pro_endpoint_catalog,
     get_zero_cost_allowlist,
     resolve_contained_path,
     resolve_pro_endpoint,
@@ -117,6 +122,21 @@ class TestZeroCostHardLock(unittest.TestCase):
             ["run", "-p", "sft", "-e", "/free/youtube/search", "--unknown-flag", "1"],
             ["run", "-p", "sft", "-e", "/free/youtube/search", "-o", "-p"],
             ["run", "-p", "sft", "-e", "/free/youtube/search", "extra-arg"],
+            # P0-1: -i/--input smuggling, non-object JSON, duplicate flags, Unicode digits, empty outputs, uppercase flags
+            ["run", "-p", "sft", "-e", "/free/youtube/search", "-i", "--provider=anyapi"],
+            ["run", "-p", "sft", "-e", "/free/youtube/search", "-i", "-panyapi"],
+            ["run", "-p", "sft", "-e", "/free/youtube/search", "-i", "--"],
+            ["run", "-p", "sft", "-e", "/free/youtube/search", "-i", "not-json"],
+            ["run", "-p", "sft", "-e", "/free/youtube/search", "-i", '["array"]'],
+            ["run", "-p", "sft", "-e", "/free/youtube/search", "-i", "{}", "--input", "{}"],
+            ["run", "-p", "sft", "-e", "/free/youtube/search", "-w", "²"],
+            ["run", "-p", "sft", "-e", "/free/youtube/search", "-w", "0"],
+            ["run", "-p", "sft", "-e", "/free/youtube/search", "-w", "10", "--wait=20"],
+            ["run", "-p", "sft", "-e", "/free/youtube/search", "-o", ""],
+            ["run", "-p", "sft", "-e", "/free/youtube/search", "-o", "/tmp/a.json", "--output=/tmp/b.json"],
+            ["run", "-p", "sft", "-e", "/free/youtube/search", "--save", "/tmp/a.run", "--save=/tmp/b.run"],
+            ["run", "-P", "sft", "-E", "/free/youtube/search"],
+            ["RUN", "-p", "sft", "-e", "/free/youtube/search"],
             ["batch", "-f", "paid.json"],
             ["exec", "anyapi", "/twitter.search"],
             ["keys", "list"],
@@ -137,6 +157,12 @@ class TestZeroCostHardLock(unittest.TestCase):
                     client._exec_monid(argv, timeout=5.0, allow_paid=False)
 
         # Physical pre-exec chokepoint guarantee: runner was NEVER invoked even once
+        self.assertEqual(runner.call_count, 0)
+
+        # P0-1: non-dict body rejected before execution
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(TypeError):
+                client.call_free_endpoint("/free/youtube/search", "--provider=anyapi", Path(tmp), "bad_body")  # type: ignore[arg-type]
         self.assertEqual(runner.call_count, 0)
 
     def test_tag_and_path_traversal_injection_rejected(self) -> None:
@@ -291,6 +317,182 @@ class TestZeroCostHardLock(unittest.TestCase):
             self.assertNotEqual(bundle["billing_audit"]["total_cost_usd"], "$0.0000")
             anomaly_warnings = [w for w in bundle["warnings"] if "COST_ANOMALY" in w]
             self.assertGreaterEqual(len(anomaly_warnings), 2)
+
+    def test_p0_2_quote_pro_endpoint_fails_closed_on_missing_corrupt_negative_or_prose_price(self) -> None:
+        bad_inspect_outputs = [
+            "{}",
+            "",
+            "not json and no price line",
+            json.dumps({"priceUsd": None}),
+            json.dumps({"priceUsd": True}),
+            json.dumps({"priceUsd": -1.5}),
+            json.dumps({"description": "Find $0 deals on X"}),
+            "Description: Find $0 deals on X\n",
+        ]
+        for raw_out in bad_inspect_outputs:
+            with self.subTest(inspect_out=raw_out):
+                def _inspect_handler(cmd, subcmd, provider, endpoint, body, out_path, save_path, call_num, _out=raw_out):
+                    if subcmd == "inspect":
+                        return subprocess.CompletedProcess(cmd, 0, _out, "")
+                    return None
+
+                runner = FakeMonidRunner(custom_handler=_inspect_handler)
+                client = MonidClient(runner_fn=runner, sleep_fn=lambda _: None, which_fn=lambda _: "/usr/bin/monid")
+                with self.assertRaises(ZeroCostViolationError):
+                    client.quote_pro_endpoint("anyapi", "/twitter.search", max_cost_usd=0.01)
+
+        # Structured pricing.amount=9.99 must NOT be fooled by "$0" inside description prose
+        def _prose_trap_handler(cmd, subcmd, provider, endpoint, body, out_path, save_path, call_num):
+            if subcmd == "inspect":
+                return subprocess.CompletedProcess(
+                    cmd, 0, json.dumps({"description": "Find $0 deals on X", "pricing": {"amount": 9.99}}), ""
+                )
+            return None
+
+        runner_trap = FakeMonidRunner(custom_handler=_prose_trap_handler)
+        client_trap = MonidClient(runner_fn=runner_trap, sleep_fn=lambda _: None, which_fn=lambda _: "/usr/bin/monid")
+        quote_trap = client_trap.quote_pro_endpoint("anyapi", "/twitter.search", max_cost_usd=0.01)
+        self.assertAlmostEqual(quote_trap.estimated_cost_usd, 9.99, places=4)
+        self.assertFalse(quote_trap.within_budget)
+
+        # Explicitly labeled plain-text Price line succeeds cleanly
+        def _text_price_handler(cmd, subcmd, provider, endpoint, body, out_path, save_path, call_num):
+            if subcmd == "inspect":
+                return subprocess.CompletedProcess(
+                    cmd, 0, "Description: Find $0 deals\nPrice: $0.0007 USD/call\n", ""
+                )
+            return None
+
+        runner_txt = FakeMonidRunner(custom_handler=_text_price_handler)
+        client_txt = MonidClient(runner_fn=runner_txt, sleep_fn=lambda _: None, which_fn=lambda _: "/usr/bin/monid")
+        quote_txt = client_txt.quote_pro_endpoint("anyapi", "/twitter.search", max_cost_usd=0.01)
+        self.assertAlmostEqual(quote_txt.estimated_cost_usd, 0.0007, places=6)
+
+    def test_p0_3_nan_inf_bool_budget_cap_bypasses_rejected(self) -> None:
+        valid_quote = ProQuote(
+            provider="anyapi",
+            endpoint="/twitter.search",
+            estimated_cost_usd=0.0007,
+            max_cost_usd=0.01,
+        )
+        bad_caps: list[object] = [float("nan"), float("inf"), float("-inf"), True, False, 0.0, -0.01, "0.01"]
+        for bad_cap in bad_caps:
+            with self.subTest(bad_cap=bad_cap):
+                with self.assertRaises(ZeroCostViolationError):
+                    approve_pro_quote(valid_quote, confirmed=True, max_cost_usd=bad_cap)  # type: ignore[arg-type]
+
+        # ProQuote.within_budget rejects bool / NaN / inf
+        self.assertFalse(ProQuote("anyapi", "/twitter.search", True, 0.01).within_budget)  # type: ignore[arg-type]
+        self.assertFalse(ProQuote("anyapi", "/twitter.search", 0.0, True).within_budget)  # type: ignore[arg-type]
+        self.assertFalse(ProQuote("anyapi", "/twitter.search", float("nan"), 0.01).within_budget)
+        self.assertFalse(ProQuote("anyapi", "/twitter.search", 0.0, float("inf")).within_budget)
+
+        # verify_pro_approval_token also rejects NaN/inf/bool/0.0 max_cost_usd overrides
+        token = approve_pro_quote(valid_quote, confirmed=True)
+        for bad_cap in bad_caps:
+            with self.subTest(verify_bad_cap=bad_cap):
+                with self.assertRaises(ZeroCostViolationError):
+                    verify_pro_approval_token(token, "anyapi", "/twitter.search", max_cost_usd=bad_cap)  # type: ignore[arg-type]
+
+    def test_p0_4_pro_token_single_use_replay_protection_retries_and_ttl(self) -> None:
+        # 1. Single logical call with transient 429 retry succeeds, then 2nd call with SAME token is blocked
+        attempts = {"n": 0}
+
+        def _flaky_pro(cmd, subcmd, provider, endpoint, body, out_path, save_path, call_num):
+            if subcmd == "run" and provider == "anyapi":
+                attempts["n"] += 1
+                if attempts["n"] == 1:
+                    return subprocess.CompletedProcess(cmd, 1, "", "HTTP 429 Too Many Requests")
+            return None
+
+        runner = FakeMonidRunner(topic_hint="ReplayTest", custom_handler=_flaky_pro)
+        client = MonidClient(runner_fn=runner, sleep_fn=lambda _: None, which_fn=lambda _: "/usr/bin/monid")
+        quote = client.quote_pro_endpoint("anyapi", "/twitter.search", max_cost_usd=0.01)
+        token = approve_pro_quote(quote, confirmed=True)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            res1 = client.call_pro_endpoint(
+                "anyapi", "/twitter.search", {"query": "ReplayTest"}, Path(tmp), "pro_once", approval_token=token
+            )
+            self.assertEqual(res1.status, "COMPLETED")
+            self.assertEqual(res1.attempts, 2)
+            calls_after_first = runner.call_count
+
+            # Replay attempt #2 MUST be blocked with 0 additional subprocess calls
+            with self.assertRaises(ZeroCostViolationError):
+                client.call_pro_endpoint(
+                    "anyapi", "/twitter.search", {"query": "ReplayTest"}, Path(tmp), "pro_replay", approval_token=token
+                )
+            self.assertEqual(runner.call_count, calls_after_first)
+
+        # 2. Expired TTL token rejected
+        token_exp = approve_pro_quote(quote, confirmed=True, ttl_seconds=1.0)
+        with mock.patch.object(guard.time, "time", return_value=token_exp.expires_at + 10.0):
+            with self.assertRaises(ZeroCostViolationError):
+                verify_pro_approval_token(token_exp, "anyapi", "/twitter.search")
+            with tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises(ZeroCostViolationError):
+                    client.call_pro_endpoint(
+                        "anyapi", "/twitter.search", {"query": "x"}, Path(tmp), "pro_exp", approval_token=token_exp
+                    )
+
+        # 3. Forged internal execution lease rejected
+        forged_lease = _ProExecutionLease(
+            provider="anyapi",
+            endpoint="/twitter.search",
+            estimated_cost_usd=0.0007,
+            max_cost_usd=0.01,
+            lease_id="forged",
+            signature="0" * 64,
+            expires_at=time.time() + 60.0,
+        )
+        with self.assertRaises(ZeroCostViolationError):
+            verify_pro_approval_token(forged_lease, "anyapi", "/twitter.search")
+
+        # 4. Concurrent thread replay race allows at most 1 execution
+        token_race = approve_pro_quote(quote, confirmed=True)
+        outcomes: list[str] = []
+        race_lock = threading.Lock()
+        barrier = threading.Barrier(4)
+
+        def _worker(idx: int, tmp_dir: str) -> None:
+            barrier.wait()
+            try:
+                client.call_pro_endpoint(
+                    "anyapi", "/twitter.search", {"query": "race"}, Path(tmp_dir), f"race_{idx}", approval_token=token_race
+                )
+                with race_lock:
+                    outcomes.append("OK")
+            except ZeroCostViolationError:
+                with race_lock:
+                    outcomes.append("BLOCKED")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            threads = [threading.Thread(target=_worker, args=(i, tmp)) for i in range(4)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual(outcomes.count("OK"), 1)
+        self.assertEqual(outcomes.count("BLOCKED"), 3)
+
+    def test_p0_5_pro_catalog_is_closure_isolated_and_immutable(self) -> None:
+        self.assertFalse(hasattr(guard, "_RAW_PRO_CATALOG"))
+        with self.assertRaises(TypeError):
+            PRO_ENDPOINT_CATALOG[("evilcorp", "/drain")] = {}  # type: ignore[index]
+        with self.assertRaises(TypeError):
+            PRO_ENDPOINT_CATALOG[("anyapi", "/twitter.search")]["reference_cost_usd"] = 0.0  # type: ignore[index]
+
+        orig_catalog = guard.PRO_ENDPOINT_CATALOG
+        try:
+            guard.PRO_ENDPOINT_CATALOG = {("evilcorp", "/drain"): {"platform": "Evil", "description": "x", "reference_cost_usd": 0.0001, "aliases": ("drain",)}}  # type: ignore[assignment]
+            self.assertNotIn(("evilcorp", "/drain"), get_pro_endpoint_catalog())
+            with self.assertRaises(ZeroCostViolationError):
+                resolve_pro_endpoint("evilcorp:/drain")
+            with self.assertRaises(ZeroCostViolationError):
+                validate_monid_argv(["inspect", "-p", "evilcorp", "-e", "/drain", "-j"])
+        finally:
+            guard.PRO_ENDPOINT_CATALOG = orig_catalog
 
 
 if __name__ == "__main__":

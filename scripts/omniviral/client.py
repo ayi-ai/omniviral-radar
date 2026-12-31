@@ -17,21 +17,30 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from .guard import (
-    PRO_ENDPOINT_CATALOG,
     ProApprovalToken,
     ProQuote,
     ZeroCostViolationError,
+    _ProExecutionLease,
     assert_zero_cost_endpoint,
+    consume_pro_approval_token,
+    get_pro_endpoint_catalog,
     redact_sensitive,
+    release_pro_execution_lease,
     resolve_contained_path,
     sanitize_tag,
     validate_monid_argv,
-    verify_pro_approval_token,
 )
 
 MONID_SIGNUP_URL = "https://monid.ai?fpr=yi-c1be53"
-_USD_RE = re.compile(r"\$([0-9][0-9,]*(?:\.[0-9]+)?)")
-_BALANCE_RE = re.compile(r"\$[0-9][0-9,]*(?:\.[0-9]+)?\s*USD", re.IGNORECASE)
+_USD_RE = re.compile(r"(?:(?P<neg1>-)\$|\$(?P<neg2>-)?)(?P<num>[0-9][0-9,]*(?:\.[0-9]+)?)")
+_BALANCE_RE = re.compile(r"-?\$[0-9][0-9,]*(?:\.[0-9]+)?\s*USD", re.IGNORECASE)
+_LABELED_COST_LINE_RE = re.compile(
+    r"(?im)^\s*(?:unit\s*)?(?:price|cost)(?:\s*\(usd\))?\s*[:=]\s*"
+    r"(?P<val>-?\$?-?[0-9][0-9,]*(?:\.[0-9]+)?)\s*(?:usd)?(?:/call)?\s*$"
+)
+_STDOUT_COST_RE = re.compile(
+    r"(?i)\b(?:cost|price|charged)\s*[:=]\s*(?P<val>-?\$-?[0-9][0-9,]*(?:\.[0-9]+)?|-?\$[0-9][0-9,]*(?:\.[0-9]+)?)"
+)
 
 
 def safe_json_loads(raw: str | bytes | None) -> Any | None:
@@ -82,7 +91,7 @@ _safe_int = safe_int
 
 
 def safe_float(value: object, default: float | None = None) -> float | None:
-    """Extract a finite float from numeric or USD-formatted strings."""
+    """Extract a finite float from numeric or USD-formatted strings (preserving leading minus sign)."""
     if value is None or isinstance(value, bool):
         return default
     if isinstance(value, (int, float)):
@@ -93,8 +102,16 @@ def safe_float(value: object, default: float | None = None) -> float | None:
         if not cleaned:
             return default
         m = _USD_RE.search(cleaned)
-        token = m.group(1) if m else cleaned
-        token = token.replace("$", "").replace(",", "").replace("USD", "").replace("usd", "").strip()
+        if m:
+            if m.group("neg1") and m.group("neg2"):
+                return default
+            sign = -1.0 if (m.group("neg1") or m.group("neg2")) else 1.0
+            try:
+                fval = sign * float(m.group("num").replace(",", ""))
+                return fval if math.isfinite(fval) else default
+            except ValueError:
+                return default
+        token = cleaned.replace(",", "").replace("USD", "").replace("usd", "").strip()
         try:
             fval = float(token)
             return fval if math.isfinite(fval) else default
@@ -104,24 +121,33 @@ def safe_float(value: object, default: float | None = None) -> float | None:
 
 
 def parse_balance_usd(balance_str: str | None) -> float | None:
-    """Parse a USD float from a wallet balance string such as ``'$5.00 USD'``."""
+    """Parse a USD float from a wallet balance string such as ``'$5.00 USD'`` or ``'-$5.00 USD'``."""
     if not isinstance(balance_str, str) or not balance_str.strip() or balance_str.strip().upper() == "N/A":
         return None
     m = _USD_RE.search(balance_str)
     if not m:
         return None
-    return safe_float(m.group(1))
+    if m.group("neg1") and m.group("neg2"):
+        return None
+    sign = -1.0 if (m.group("neg1") or m.group("neg2")) else 1.0
+    try:
+        fval = sign * float(m.group("num").replace(",", ""))
+        return fval if math.isfinite(fval) else None
+    except ValueError:
+        return None
 
 
 def format_cost_usd(cost: float | None) -> str:
-    """Format a numeric USD cost honestly (never faking $0.0000 for unknown failures)."""
-    if cost is None or not math.isfinite(cost):
+    """Format a numeric USD cost honestly (negative values formatted as ``-$0.0500``)."""
+    if cost is None or isinstance(cost, bool) or not math.isfinite(cost):
         return "UNKNOWN"
     if cost == 0.0:
         return "$0.0000"
-    if abs(cost) < 0.0001:
-        return f"${cost:.6f}"
-    return f"${cost:.4f}"
+    prefix = "-$" if cost < 0.0 else "$"
+    mag = abs(cost)
+    if mag < 0.0001:
+        return f"{prefix}{mag:.6f}"
+    return f"{prefix}{mag:.4f}"
 
 
 @dataclass(frozen=True)
@@ -183,33 +209,66 @@ def _default_subprocess_runner(
     )
 
 
+def _extract_structured_price(data: dict[str, Any]) -> tuple[bool, float | None]:
+    """Extract a structured numeric price from known pricing fields (never parsing description prose).
+
+    Returns ``(field_found, parsed_float_or_none)``.
+    """
+    top_keys = ("priceUsd", "costUsd", "unitPriceUsd", "actualCostUsd", "price_usd", "cost_usd", "price", "cost")
+    for key in top_keys:
+        if key in data and data[key] is not None:
+            if isinstance(data[key], bool):
+                return True, None
+            return True, safe_float(data[key])
+    for container_key in ("pricing", "billing", "quote"):
+        sub = data.get(container_key)
+        if isinstance(sub, dict):
+            for key in ("priceUsd", "costUsd", "unitPriceUsd", "totalUsd", "amount", "price", "cost"):
+                if key in sub and sub[key] is not None:
+                    if isinstance(sub[key], bool):
+                        return True, None
+                    return True, safe_float(sub[key])
+    return False, None
+
+
 def _extract_cost_from_meta(meta: dict[str, Any], stdout: str) -> float | None:
-    """Extract real numeric USD cost from ``run.json`` metadata or stdout."""
-    for key in ("costUsd", "cost_usd", "actualCostUsd", "priceUsd", "unitPriceUsd", "cost"):
-        if key in meta and meta[key] is not None:
-            parsed = safe_float(meta[key])
-            if parsed is not None:
-                return parsed
-    billing = meta.get("billing")
-    if isinstance(billing, dict):
-        for key in ("costUsd", "cost_usd", "cost", "totalUsd"):
-            if key in billing and billing[key] is not None:
-                parsed = safe_float(billing[key])
-                if parsed is not None:
-                    return parsed
-    pricing = meta.get("pricing")
-    if isinstance(pricing, dict):
-        for key in ("costUsd", "priceUsd", "unitPriceUsd", "cost"):
-            if key in pricing and pricing[key] is not None:
-                parsed = safe_float(pricing[key])
-                if parsed is not None:
-                    return parsed
-    # Fallback: look for explicit cost pattern in stdout
+    """Extract real numeric USD cost from ``run.json`` metadata or explicitly labeled stdout."""
+    found, parsed = _extract_structured_price(meta)
+    if found and parsed is not None:
+        return parsed
     if stdout:
-        m = re.search(r"(?i)(?:cost|price|charged)\s*[:=]\s*\$([0-9][0-9,]*(?:\.[0-9]+)?)", stdout)
+        m = _STDOUT_COST_RE.search(stdout)
         if m:
-            return safe_float(m.group(1))
+            return safe_float(m.group("val"))
     return None
+
+
+def _extract_verified_quote_cost(inspect_data: Any, stdout: str, provider: str, endpoint: str) -> float:
+    """Fail-closed quote price extractor for ``monid inspect`` (rejects missing, corrupt, or negative prices)."""
+    parsed: float | None = None
+    if isinstance(inspect_data, dict):
+        found, candidate = _extract_structured_price(inspect_data)
+        if found:
+            if candidate is None or not math.isfinite(candidate):
+                raise ZeroCostViolationError(
+                    f"[Pro Gate] Unparseable live price in monid inspect response for {provider}:{endpoint}."
+                )
+            parsed = candidate
+    else:
+        m = _LABELED_COST_LINE_RE.search(stdout or "")
+        if m:
+            parsed = safe_float(m.group("val"))
+
+    if parsed is None or not math.isfinite(parsed):
+        raise ZeroCostViolationError(
+            f"[Pro Gate] Could not verify live unit price from monid inspect for {provider}:{endpoint}; "
+            f"refusing paid execution (fail-closed)."
+        )
+    if parsed < 0.0:
+        raise ZeroCostViolationError(
+            f"[Pro Gate] Negative live quote price ({format_cost_usd(parsed)}) rejected for {provider}:{endpoint}."
+        )
+    return parsed
 
 
 def _extract_status_code(meta: dict[str, Any], payload: Any) -> int | None:
@@ -218,9 +277,17 @@ def _extract_status_code(meta: dict[str, Any], payload: Any) -> int | None:
             val = container.get(key)
             if isinstance(val, int) and not isinstance(val, bool):
                 return val
-            if isinstance(val, str) and val.isdigit():
+            if isinstance(val, str) and val.isascii() and val.isdigit():
                 return int(val)
     return None
+
+
+def _stringify_error_field(val: Any) -> str:
+    if val is None or val is False or val == "":
+        return ""
+    if isinstance(val, dict):
+        return json.dumps(val, ensure_ascii=False)
+    return str(val).strip()
 
 
 def _classify_call(
@@ -240,25 +307,51 @@ def _classify_call(
 
     meta_status = str(meta.get("status") or "").strip().upper()
     http_code = _extract_status_code(meta, payload)
-    payload_err = ""
-    if isinstance(payload, dict):
-        raw_pe = payload.get("error") or payload.get("message") or ""
-        if isinstance(raw_pe, dict):
-            payload_err = json.dumps(raw_pe, ensure_ascii=False)
-        else:
-            payload_err = str(raw_pe)
-    meta_err = str(meta.get("error") or meta.get("message") or "")
+    meta_err_explicit = _stringify_error_field(meta.get("error"))
+    payload_err_explicit = (
+        _stringify_error_field(payload.get("error")) if isinstance(payload, dict) else ""
+    )
 
-    # Fast-path genuine success before scanning text for error keywords (prevents ULIDs like 01...429 false positives)
+    is_explicit_failure_status = meta_status in (
+        "FAILED",
+        "ERROR",
+        "CANCELLED",
+        "RATE_LIMITED",
+        "TOO_MANY_REQUESTS",
+        "NOT_FOUND",
+        "NOT_FOUND_404",
+        "TIMEOUT",
+        "TIMED_OUT",
+    )
+
+    # Fast-path genuine success BEFORE checking benign "message" keys or scanning text for error codes
     if (
         rc == 0
         and meta_status in ("COMPLETED", "SUCCEEDED", "SUCCESS")
         and http_code in (None, 200, 201)
-        and not meta_err
-        and not payload_err
+        and not meta_err_explicit
+        and not payload_err_explicit
         and not stderr.strip()
     ):
         return "COMPLETED", ""
+
+    # Only inspect "message" as an error diagnostic when another signal already indicates an error/non-200
+    should_inspect_message = (
+        rc != 0
+        or (http_code is not None and http_code not in (200, 201))
+        or is_explicit_failure_status
+        or bool(meta_err_explicit)
+        or bool(payload_err_explicit)
+        or bool(stderr.strip())
+    )
+    meta_msg = _stringify_error_field(meta.get("message")) if should_inspect_message else ""
+    payload_msg = (
+        _stringify_error_field(payload.get("message"))
+        if (should_inspect_message and isinstance(payload, dict))
+        else ""
+    )
+    meta_err = meta_err_explicit or meta_msg
+    payload_err = payload_err_explicit or payload_msg
 
     # Only include stdout in diagnostic matching when rc != 0 or meta is not explicitly COMPLETED
     diag_stdout = stdout[:400] if (rc != 0 or meta_status not in ("COMPLETED", "SUCCEEDED", "SUCCESS")) else ""
@@ -313,7 +406,7 @@ def _classify_call(
         http_code == 404
         or meta_status in ("NOT_FOUND", "NOT_FOUND_404")
         or (
-            (rc != 0 or meta_status in ("FAILED", "ERROR") or bool(meta_err) or bool(payload_err))
+            should_inspect_message
             and (
                 bool(re.search(r"\b(?:http\s*|status\s*|code\s*|error\s*)?404\b", lower))
                 or any(
@@ -337,7 +430,13 @@ def _classify_call(
         return "TIMEOUT", redact_sensitive(meta_err or stderr or "Upstream run timed out")
 
     # 6. Explicit error or non-zero exit code
-    if rc != 0 or meta_status in ("FAILED", "ERROR", "CANCELLED") or bool(meta_err) or bool(payload_err):
+    if (
+        rc != 0
+        or is_explicit_failure_status
+        or bool(meta_err_explicit)
+        or bool(payload_err_explicit)
+        or (http_code is not None and http_code not in (200, 201))
+    ):
         diag = meta_err or payload_err or stderr or f"monid exited with code {rc}"
         return "ERROR", redact_sensitive(diag)
 
@@ -425,17 +524,21 @@ class MonidClient:
         *,
         timeout: float,
         allow_paid: bool = False,
-        approval_token: ProApprovalToken | None = None,
+        approval_token: ProApprovalToken | _ProExecutionLease | None = None,
     ) -> tuple[int, str, str, str | None]:
         """Physical pre-exec chokepoint — EVERY subprocess execution passes through here."""
+        # Snapshot immutable tuple BEFORE validation to eliminate TOCTOU mutation races
+        if not isinstance(args, (list, tuple)):
+            raise ZeroCostViolationError("[Zero-Cost Hard Lock] monid args must be a list or tuple.")
+        args_snap = tuple(args)
         validate_monid_argv(
-            list(args),
+            args_snap,
             allow_paid=allow_paid,
             approval_token=approval_token,
         )
         env = os.environ.copy()
         env["NO_COLOR"] = "1"
-        cmd = ["monid", *args]
+        cmd = ["monid", *args_snap]
         try:
             proc = self._runner_fn(cmd, timeout=timeout, env=env)
         except subprocess.TimeoutExpired:
@@ -528,7 +631,8 @@ class MonidClient:
             return m.group(0)
         m_usd = _USD_RE.search(out)
         if m_usd:
-            return f"{m_usd.group(0)} USD"
+            prefix = "-$" if (m_usd.group("neg1") or m_usd.group("neg2")) else "$"
+            return f"{prefix}{m_usd.group('num')} USD"
         lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
         return redact_sensitive(lines[-1]) if lines else "N/A"
 
@@ -549,28 +653,17 @@ class MonidClient:
         out_dir: Path,
         tag: str,
         allow_paid: bool,
-        approval_token: ProApprovalToken | None,
+        approval_token: ProApprovalToken | _ProExecutionLease | None,
     ) -> MonidCallResult:
+        if not isinstance(body, dict):
+            raise TypeError(f"Endpoint body must be a JSON object (dict), got {type(body).__name__}.")
+
         safe_tag = sanitize_tag(tag)
         out_dir.mkdir(parents=True, exist_ok=True)
         out_file = resolve_contained_path(out_dir, f"{safe_tag}.out.json")
         run_file = resolve_contained_path(out_dir, f"{safe_tag}.run.json")
 
-        if not allow_paid and self.quota_tripped:
-            res = MonidCallResult(
-                provider=provider,
-                endpoint=endpoint,
-                status="CIRCUIT_OPEN",
-                run_id="skipped-quota",
-                cost_usd=0.0,
-                cost_display="$0.0000",
-                error="Skipped: free quota circuit breaker tripped earlier in sweep.",
-                attempts=0,
-            )
-            self._append_ledger(res)
-            return res
-
-        argv = [
+        argv = (
             "run",
             "-p",
             provider,
@@ -585,10 +678,25 @@ class MonidClient:
             "--save",
             str(run_file),
             "-j",
-        ]
+        )
 
         last_result: MonidCallResult | None = None
         for attempt in range(self._max_retries + 1):
+            # Re-check circuit breaker at the start of EVERY attempt (including after retry sleep)
+            if not allow_paid and self.quota_tripped:
+                res = MonidCallResult(
+                    provider=provider,
+                    endpoint=endpoint,
+                    status="CIRCUIT_OPEN",
+                    run_id="skipped-quota",
+                    cost_usd=0.0,
+                    cost_display="$0.0000",
+                    error="Skipped: free quota circuit breaker tripped earlier in sweep.",
+                    attempts=attempt,
+                )
+                self._append_ledger(res)
+                return res
+
             # Always clean stale output files BEFORE each attempt
             self._unlink_stale(out_file, run_file)
 
@@ -658,7 +766,12 @@ class MonidClient:
             else:
                 cost_usd = None
 
-            if not allow_paid and cost_usd is not None and cost_usd > 0.0:
+            if cost_usd is not None and cost_usd < 0.0:
+                cost_anomaly = True
+                self.add_warning(
+                    f"COST_ANOMALY: Negative spend {format_cost_usd(cost_usd)} reported on {provider} {endpoint}."
+                )
+            elif not allow_paid and cost_usd is not None and cost_usd > 0.0:
                 cost_anomaly = True
                 self.add_warning(
                     f"COST_ANOMALY: Zero-Cost mode detected non-zero spend {format_cost_usd(cost_usd)} "
@@ -758,21 +871,26 @@ class MonidClient:
         *,
         max_cost_usd: float,
     ) -> ProQuote:
-        """Phase 1 of ``--pro``: run read-only ``monid inspect`` and return a budget-checked ``ProQuote``."""
-        if not isinstance(max_cost_usd, (int, float)) or isinstance(max_cost_usd, bool) or not math.isfinite(max_cost_usd) or max_cost_usd <= 0.0:
+        """Phase 1 of ``--pro``: run read-only ``monid inspect`` and return a fail-closed ``ProQuote``."""
+        if (
+            not isinstance(max_cost_usd, (int, float))
+            or isinstance(max_cost_usd, bool)
+            or not math.isfinite(max_cost_usd)
+            or max_cost_usd <= 0.0
+        ):
             raise ZeroCostViolationError("[Pro Gate] max_cost_usd must be a positive finite number.")
 
-        # Validate against catalog via pre-exec inspect validator
-        parsed_cmd = validate_monid_argv(["inspect", "-p", provider, "-e", endpoint, "-j"])
+        catalog = get_pro_endpoint_catalog()
+        parsed_cmd = validate_monid_argv(("inspect", "-p", provider, "-e", endpoint, "-j"))
         norm_p = parsed_cmd["provider"]
         norm_e = parsed_cmd["endpoint"]
-        if (norm_p, norm_e) not in PRO_ENDPOINT_CATALOG:
+        if (norm_p, norm_e) not in catalog:
             raise ZeroCostViolationError(
                 f"[Pro Gate] Endpoint {norm_p}:{norm_e} is not in PRO_ENDPOINT_CATALOG."
             )
 
         rc, out, err, exec_err = self._exec_monid(
-            ["inspect", "-p", norm_p, "-e", norm_e, "-j"],
+            ("inspect", "-p", norm_p, "-e", norm_e, "-j"),
             timeout=self._short_timeout_sec,
             allow_paid=False,
         )
@@ -781,17 +899,9 @@ class MonidClient:
             raise RuntimeError(f"[Pro Gate] Pre-flight quote failed for {norm_p}:{norm_e}: {diag}")
 
         inspect_data = safe_json_loads(out)
-        est_cost: float | None = None
-        if isinstance(inspect_data, dict):
-            est_cost = _extract_cost_from_meta(inspect_data, out)
-        if est_cost is None:
-            m = _USD_RE.search(out)
-            if m:
-                est_cost = safe_float(m.group(1))
-        if est_cost is None:
-            est_cost = float(PRO_ENDPOINT_CATALOG[(norm_p, norm_e)]["reference_cost_usd"])
+        est_cost = _extract_verified_quote_cost(inspect_data, out, norm_p, norm_e)
 
-        catalog_meta = PRO_ENDPOINT_CATALOG[(norm_p, norm_e)]
+        catalog_meta = catalog[(norm_p, norm_e)]
         summary = f"{catalog_meta['platform']} · {catalog_meta['description']}"
         return ProQuote(
             provider=norm_p,
@@ -813,14 +923,17 @@ class MonidClient:
         *,
         approval_token: ProApprovalToken,
     ) -> MonidCallResult:
-        """Phase 2 of ``--pro``: execute paid endpoint ONLY with a verified ``ProApprovalToken``."""
-        verified = verify_pro_approval_token(approval_token, provider, endpoint)
-        return self._execute_run(
-            provider=verified.provider,
-            endpoint=verified.endpoint,
-            body=body,
-            out_dir=out_dir,
-            tag=tag,
-            allow_paid=True,
-            approval_token=verified,
-        )
+        """Phase 2 of ``--pro``: atomically consume a single-use ``ProApprovalToken`` and execute once."""
+        lease = consume_pro_approval_token(approval_token, provider, endpoint)
+        try:
+            return self._execute_run(
+                provider=lease.provider,
+                endpoint=lease.endpoint,
+                body=body,
+                out_dir=out_dir,
+                tag=tag,
+                allow_paid=True,
+                approval_token=lease,
+            )
+        finally:
+            release_pro_execution_lease(lease)

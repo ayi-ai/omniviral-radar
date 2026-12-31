@@ -40,6 +40,8 @@ class TestRendererAndXSS(unittest.TestCase):
             "file:///etc/passwd",
             "ftp://example.com/a",
             "https:///missing-host",
+            "https://:80/empty-host",
+            "//evil.com/protocol-relative",
             "",
             None,
         ]
@@ -64,7 +66,7 @@ class TestRendererAndXSS(unittest.TestCase):
                     "platform": "TikTok",
                     "title": '<img src=x onerror=alert(1)> " onmouseover="alert(2)',
                     "views": "1,234",
-                    "likes": "N/A",
+                    "likes": "-50",
                     "duration_sec": "bad_num",
                     "url": "javascript:alert(1)",
                     "opening_transcript": "<svg/onload=alert(3)>",
@@ -105,8 +107,10 @@ class TestRendererAndXSS(unittest.TestCase):
         # Escaped text & safe fallback href present
         self.assertIn("&lt;script&gt;alert(&quot;topic&quot;)&lt;/script&gt;", html_out)
         self.assertIn('href="#"', html_out)
-        # Safe numeric formatting did not crash and formatted "1,234"
+        # Safe numeric formatting did not crash, formatted "1,234", and clamped negative likes to 0
         self.assertIn("1,234 views", html_out)
+        self.assertIn("0 likes", html_out)
+        self.assertNotIn("-50 likes", html_out)
 
     def test_empty_states_warning_banners_truth_and_hunt_panels(self) -> None:
         # 1. Empty hooks/pains + cost anomaly warning banner

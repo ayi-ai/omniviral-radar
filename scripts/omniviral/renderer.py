@@ -80,7 +80,7 @@ def _render_truth_panel(truth_matrix: dict[str, Any]) -> str:
     for item in blue_claims:
         if not isinstance(item, dict):
             continue
-        views_str = f"{safe_int(item.get('views')):,}"
+        views_str = f"{max(0, safe_int(item.get('views'))):,}"
         blue_rows.append(
             f"""
             <div class="matrix-card blue">
@@ -98,7 +98,7 @@ def _render_truth_panel(truth_matrix: dict[str, Any]) -> str:
     for item in red_friction:
         if not isinstance(item, dict):
             continue
-        score_str = f"{safe_int(item.get('score')):,}"
+        score_str = f"{max(0, safe_int(item.get('score'))):,}"
         red_rows.append(
             f"""
             <div class="matrix-card red">
@@ -209,7 +209,7 @@ def render_editorial_html(data: dict[str, Any]) -> str:
     bal_before = _esc(audit.get("balance_before", "$5.00 USD"))
     bal_after = _esc(audit.get("balance_after", "$5.00 USD"))
     total_cost = _esc(audit.get("total_cost_usd", "$0.0000"))
-    total_calls = safe_int(audit.get("total_calls", 0))
+    total_calls = max(0, safe_int(audit.get("total_calls", 0)))
     cost_anomaly = bool(audit.get("cost_anomaly", False))
     lock_label = "PRO EXPANSION" if audit.get("pro_enabled") else "ZERO-COST LOCK"
 
@@ -219,8 +219,8 @@ def render_editorial_html(data: dict[str, Any]) -> str:
         if not isinstance(h, dict):
             continue
         plat = _esc(h.get("platform", ""))
-        views = f"{safe_int(h.get('views', 0)):,}"
-        likes = f"{safe_int(h.get('likes', 0)):,}"
+        views = f"{max(0, safe_int(h.get('views', 0))):,}"
+        likes = f"{max(0, safe_int(h.get('likes', 0))):,}"
         dur_str = _format_duration(safe_int(h.get("duration_sec", 0)))
         opening = str(h.get("opening_transcript") or "")
         skeleton = str(h.get("core_skeleton") or "").strip()
@@ -259,8 +259,8 @@ def render_editorial_html(data: dict[str, Any]) -> str:
     for p in raw_pains:
         if not isinstance(p, dict):
             continue
-        score = f"{safe_int(p.get('score', 0)):,}"
-        comms = f"{safe_int(p.get('comments', 0)):,}"
+        score = f"{max(0, safe_int(p.get('score', 0))):,}"
+        comms = f"{max(0, safe_int(p.get('comments', 0))):,}"
         excerpt = str(p.get("excerpt") or "").strip()
         ex_block = f'<p class="pain-excerpt">{_esc(excerpt)}</p>' if excerpt else ""
         pains_html.append(
