@@ -1070,7 +1070,7 @@ def render_editorial_html(data: dict[str, Any]) -> str:
   .page-wrap {{
     max-width: 1380px;
     margin: 0 auto;
-    padding: 28px 28px 64px;
+    padding: 20px 28px 56px;
     min-width: 0;
   }}
 
@@ -1080,9 +1080,9 @@ def render_editorial_html(data: dict[str, Any]) -> str:
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: start;
     gap: 20px;
-    padding-bottom: 20px;
+    padding-bottom: 16px;
     border-bottom: 1px solid var(--line);
-    margin-bottom: 18px;
+    margin-bottom: 14px;
   }}
   .brand-lockup {{
     display: flex;
@@ -1126,11 +1126,11 @@ def render_editorial_html(data: dict[str, Any]) -> str:
     background: linear-gradient(155deg, var(--crest-tint) 0%, transparent 62%), var(--surface);
     border: 1px solid var(--line);
     border-radius: 14px;
-    padding: 12px 16px;
+    padding: 10px 16px;
     box-shadow: inset 0 1px 0 var(--crest-highlight), var(--shadow-soft);
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
     min-width: 0;
     max-width: 100%;
     overflow: hidden;
@@ -1170,7 +1170,7 @@ def render_editorial_html(data: dict[str, Any]) -> str:
     display: grid;
     grid-template-columns: repeat(3, minmax(0, auto));
     gap: 16px;
-    padding-top: 8px;
+    padding-top: 7px;
     border-top: 1px solid var(--line);
   }}
   .metric-cell {{
@@ -1198,7 +1198,7 @@ def render_editorial_html(data: dict[str, Any]) -> str:
     display: flex;
     align-items: flex-start;
     gap: 7px;
-    padding-top: 8px;
+    padding-top: 7px;
     border-top: 1px solid var(--line);
     font-size: 10.5px;
     font-weight: 650;
@@ -1320,11 +1320,11 @@ def render_editorial_html(data: dict[str, Any]) -> str:
     background: var(--sidebar);
     border: 1px solid var(--line);
     border-radius: 14px;
-    padding: 12px 14px;
-    margin-bottom: 20px;
+    padding: 10px 14px;
+    margin-bottom: 14px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
     min-width: 0;
     max-width: 100%;
     overflow: hidden;
@@ -1377,8 +1377,8 @@ def render_editorial_html(data: dict[str, Any]) -> str:
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 10px 16px;
-    padding-top: 9px;
+    gap: 8px 16px;
+    padding-top: 8px;
     border-top: 1px solid var(--line);
     min-width: 0;
   }}
@@ -1491,7 +1491,7 @@ def render_editorial_html(data: dict[str, Any]) -> str:
     align-items: baseline;
     justify-content: space-between;
     gap: 8px 12px;
-    padding-bottom: 12px;
+    padding-bottom: 10px;
     border-bottom: 1px solid var(--line);
   }}
   .section-title {{
@@ -1833,7 +1833,7 @@ def render_editorial_html(data: dict[str, Any]) -> str:
     background: var(--bg-tray);
     border: 1px solid var(--line);
     border-radius: 20px;
-    padding: 8px;
+    padding: 7px;
     min-width: 0;
     max-width: 100%;
     overflow: hidden;
@@ -1842,7 +1842,7 @@ def render_editorial_html(data: dict[str, Any]) -> str:
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: 14px;
-    padding: 20px;
+    padding: 16px 18px;
     box-shadow: var(--shadow-soft);
     min-width: 0;
     max-width: 100%;
@@ -1852,7 +1852,7 @@ def render_editorial_html(data: dict[str, Any]) -> str:
     width: 100%;
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    margin: 14px 0 12px;
+    margin: 10px 0 10px;
   }}
   .draft-pane {{ display: none; }}
   .draft-pane.active {{ display: block; }}
@@ -1860,14 +1860,14 @@ def render_editorial_html(data: dict[str, Any]) -> str:
     background: var(--sidebar);
     border: 1px solid var(--line);
     border-radius: 11px;
-    padding: 15px;
-    font-size: 13.8px;
-    line-height: 1.66;
+    padding: 12px 14px;
+    font-size: 13.5px;
+    line-height: 1.56;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     color: var(--ink);
-    margin-bottom: 14px;
-    min-height: 128px;
+    margin-bottom: 10px;
+    min-height: 120px;
   }}
   .draft-actions {{
     display: flex;
