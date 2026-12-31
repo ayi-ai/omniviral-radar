@@ -183,11 +183,54 @@ def _format_views_cn(views: int) -> str:
     return ""
 
 
-def _short_quote(text: str, max_len: int = 96) -> str:
+_ASCII_WORD_CH_RE = re.compile(r"[A-Za-z0-9'’]")
+
+
+def truncate_clean(text: object, max_chars: int, ellipsis: str = "…") -> str:
+    """Truncate text cleanly without slicing inside an ASCII word, contraction, or decimal number."""
     cleaned = re.sub(r"\s+", " ", str(text or "")).strip()
-    if len(cleaned) <= max_len:
+    if max_chars <= 0 or not cleaned:
+        return ""
+    if len(cleaned) <= max_chars:
         return cleaned
-    return cleaned[: max_len - 1].rstrip() + "…"
+    budget = max_chars - len(ellipsis)
+    if budget <= 0:
+        return ellipsis[:max_chars]
+
+    prefix = cleaned[:budget]
+    next_ch = cleaned[budget]
+    cut = prefix
+
+    # Backtrack if budget splits an ASCII word/number, hyphenated compound (re-reading), or decimal (97.6%)
+    mid_word = bool(prefix and _ASCII_WORD_CH_RE.match(prefix[-1]) and _ASCII_WORD_CH_RE.match(next_ch))
+    mid_hyphen = bool(
+        prefix
+        and _ASCII_WORD_CH_RE.match(prefix[-1])
+        and next_ch == "-"
+        and budget + 1 < len(cleaned)
+        and cleaned[budget + 1].isalnum()
+    )
+    mid_decimal = bool(
+        len(prefix) >= 2 and prefix[-1] == "." and prefix[-2].isdigit() and next_ch.isdigit()
+    )
+    if mid_word or mid_hyphen or mid_decimal:
+        i = len(prefix)
+        while i > 0 and (
+            _ASCII_WORD_CH_RE.match(prefix[i - 1])
+            or (i >= 2 and prefix[i - 1] in ".-" and prefix[i - 2].isalnum())
+        ):
+            i -= 1
+        if i > 0:
+            cut = prefix[:i]
+
+    cut = cut.rstrip(" \t\r\n,;:-—–/([{\"'\u2018\u201c.")
+    if not cut:
+        cut = prefix.rstrip()
+    return f"{cut}{ellipsis}"
+
+
+def _short_quote(text: str, max_len: int = 96) -> str:
+    return truncate_clean(text, max_len)
 
 
 def classify_hook_mechanism(
@@ -278,7 +321,7 @@ def synthesize_truth_matrix(
     blue_claims: list[dict[str, Any]] = []
     for hook in viral_hooks[:3]:
         claim_text = hook.get("core_skeleton") or hook.get("opening_transcript") or hook.get("title") or ""
-        src_title = str(hook.get("title") or topic)[:120]
+        src_title = truncate_clean(hook.get("title") or topic, 160)
         views_val = safe_int(hook.get("views"))
         hook_type = str(hook.get("hook_type") or "").strip()
         if not hook_type:
@@ -302,14 +345,14 @@ def synthesize_truth_matrix(
     red_friction: list[dict[str, Any]] = []
     for post in pain_points[:4]:
         body = str(post.get("excerpt") or "").strip()
-        title = str(post.get("title") or "").strip()
+        title = truncate_clean(post.get("title") or "", 160)
         sub = str(post.get("subreddit") or "r/community")
         friction_txt = f"{title} — {_short_quote(body, 110)}" if body else title
         pain_cat = str(post.get("pain_category") or "").strip() or classify_pain_category(title, body, sub)
         red_friction.append(
             {
                 "friction": _short_quote(friction_txt, 200),
-                "source_title": title[:120],
+                "source_title": title,
                 "source_url": sanitize_url(post.get("url")),
                 "subreddit": sub,
                 "pain_category": pain_cat,
@@ -320,7 +363,7 @@ def synthesize_truth_matrix(
         txt = str(comm.get("text") or "").strip()
         if not txt:
             continue
-        src_title = str(comm.get("source_title") or f"{topic} discussion")[:120]
+        src_title = truncate_clean(comm.get("source_title") or f"{topic} discussion", 160)
         sub_label = str(comm.get("platform") or "Reddit Comment")
         red_friction.append(
             {

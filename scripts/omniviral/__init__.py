@@ -62,6 +62,7 @@ from .synthesis import (
     synthesize_drafts,
     synthesize_opportunities,
     synthesize_truth_matrix,
+    truncate_clean,
 )
 
 __version__ = "1.3.0"
@@ -122,5 +123,6 @@ __all__ = [
     "synthesize_drafts",
     "synthesize_truth_matrix",
     "synthesize_opportunities",
+    "truncate_clean",
     "render_editorial_html",
 ]

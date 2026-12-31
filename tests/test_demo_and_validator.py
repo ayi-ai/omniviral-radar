@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import socket
 import subprocess
 import tempfile
@@ -13,6 +14,8 @@ from unittest import mock
 
 from scripts import omniviral_cli, validate_repo
 from scripts.omniviral.demo import run_offline_demo
+from scripts.omniviral.modes import extract_transcript_parts
+from scripts.omniviral.synthesis import truncate_clean
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -122,6 +125,74 @@ class TestOfflineDemoAndValidator(unittest.TestCase):
             self.assertEqual(rc3, 2)
             self.assertIn("--topic", err_buf.getvalue())
 
+            # 4. P2-4: `sweep --demo --pro` (and `--confirm-paid`) rejected cleanly with exit 2
+            err_pro = io.StringIO()
+            with redirect_stderr(err_pro):
+                rc_dp = omniviral_cli.cmd_sweep(
+                    parser.parse_args(["sweep", "--demo", "--pro", "--out", str(tmp_p / "d4")])
+                )
+            self.assertEqual(rc_dp, 2)
+            self.assertIn("--demo", err_pro.getvalue())
+
+            # 5. P1-2: `demo` where <out>/omniviral_cache.sqlite is a directory exits 1 cleanly
+            bad_demo_dir = tmp_p / "d5"
+            (bad_demo_dir / "omniviral_cache.sqlite").mkdir(parents=True)
+            err_dir = io.StringIO()
+            with redirect_stderr(err_dir):
+                rc_dd = omniviral_cli.cmd_demo(parser.parse_args(["demo", "--out", str(bad_demo_dir)]))
+            self.assertEqual(rc_dd, 1)
+            self.assertIn("[ERROR]", err_dir.getvalue())
+
+    def test_ux_p0_word_boundary_truncation_and_transcript_splitting_zero_severed_words(self) -> None:
+        # 1. truncate_clean never cuts inside ASCII words, hyphenated compounds, or decimals
+        s_reddit = (
+            "I went through 8 weeks of my Claude Code logs. 97.6% of the tokens were "
+            "Claude re-reading the chat. 0.36% were it writing."
+        )
+        self.assertEqual(truncate_clean(s_reddit, 160), s_reddit)
+        t_120 = truncate_clean(s_reddit, 120)
+        self.assertFalse(t_120.endswith("writin…"))
+        self.assertTrue(t_120.endswith("…"))
+        t_82 = truncate_clean(s_reddit, 82)
+        self.assertFalse(t_82.endswith("re…"))
+        self.assertFalse(truncate_clean("把Claude Code拆解", 7).endswith("Claud…"))
+        self.assertFalse(truncate_clean("97.6% tokens wasted", 4).endswith("97.…"))
+
+        # 2. extract_transcript_parts never severs words in opening or skeleton (segmented & flat unpunctuated)
+        long_unpunctuated = " ".join(f"word{i:03d}" for i in range(120))
+        op, sk, full = extract_transcript_parts({"text": long_unpunctuated}, opening_chars=100, skeleton_chars=120)
+        self.assertTrue(op.endswith("…"))
+        # Opening must end on a complete word### token before ellipsis
+        self.assertRegex(op[:-1].split()[-1], r"^word\d{3}$")
+        # Skeleton must start and end on complete word### tokens
+        self.assertRegex(sk.split()[0], r"^word\d{3}$")
+        self.assertRegex(sk.rstrip("…").split()[-1], r"^word\d{3}$")
+        self.assertTrue(full)
+
+        # 3. All 3 offline demo modes contain zero UX P0 severed-word artifacts
+        forbidden_patterns = (
+            r"\bwritin\b",
+            r"after ever\b",
+            r"\by merged task",
+            r"going to c\b",
+            r"(?<!c)over: CLAUDE\.md",
+            r"Claud…",
+            r"immediat…",
+            r"audit l…",
+            r"Claude re…",
+            r"step one\.\.(?!\.)",
+            r"profit\.\.(?!\.)",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            for mode in ("viral", "truth", "hunt"):
+                res = run_offline_demo(Path(tmp) / mode, mode=mode)
+                bundle_txt = Path(res["bundle_path"]).read_text(encoding="utf-8")
+                for pat in forbidden_patterns:
+                    self.assertIsNone(
+                        re.search(pat, bundle_txt),
+                        f"Severed fragment {pat!r} found in demo/{mode}",
+                    )
+
     def test_validate_repo_gates_positive_on_repo_and_negative_on_synthetic_violations(self) -> None:
         # Positive gates on real repository
         g1 = validate_repo.gate_hygiene(REPO_ROOT)
@@ -139,13 +210,18 @@ class TestOfflineDemoAndValidator(unittest.TestCase):
         g7 = validate_repo.gate_stdlib_only(REPO_ROOT)
         self.assertTrue(g7.passed, f"Gate 7 failed: {g7.details}")
 
-        # Negative Gate 1: catches secrets & personal paths dynamically constructed
-        bad_secret = "monid" + "_" + "syntheticSecret123456"
+        # Negative Gate 1: catches secrets (including hyphen/underscore variants) & personal paths
+        bad_secret = "monid" + "_" + "live_syntheticSecret123456"
+        bad_prefixed = "cache_" + "monid" + "_" + "embeddedSecret999"
+        bad_sk_proj = "sk" + "-" + "proj-abc123456789"
+        bad_sk_ant = "sk" + "-" + "ant-api03-abcdef123456"
         bad_ghp = "ghp" + "_" + "0123456789abcdefghijkl"
         bad_path = "/" + "Users" + "/alice_demo/repo"
-        self.assertTrue(validate_repo.scan_text_for_hygiene(f"leak {bad_secret}", "f.txt"))
-        self.assertTrue(validate_repo.scan_text_for_hygiene(f"leak {bad_ghp}", "f.txt"))
-        self.assertTrue(validate_repo.scan_text_for_hygiene(f"path {bad_path}", "f.txt"))
+        for sample in (bad_secret, bad_prefixed, bad_sk_proj, bad_sk_ant, bad_ghp, bad_path):
+            self.assertTrue(
+                validate_repo.scan_text_for_hygiene(f"leak {sample}", "f.txt"),
+                f"Gate 1 failed to catch {sample!r}",
+            )
 
         # Negative Gate 2 & 3 & 7 on synthetic broken temp repo
         with tempfile.TemporaryDirectory() as tmp:
@@ -160,15 +236,18 @@ class TestOfflineDemoAndValidator(unittest.TestCase):
             self.assertFalse(validate_repo.gate_version_parity(bad_repo).passed)
             self.assertFalse(validate_repo.gate_stdlib_only(bad_repo).passed)
 
-        # Negative Gate 6: catches XSS sink, inline handler, external script, forbidden hex, >1 btn-primary
+        # Negative Gate 6: catches XSS sink, uppercase/slash inline handlers, protocol-relative scripts/links, forbidden hex, >1 btn-primary
         hostile_html = (
-            '<html><head><style>.a{color:#2563eb;}</style></head>'
-            '<body><button class="btn-primary" onclick="x()">1</button><button class="btn-primary">2</button>'
-            '<script src="https://evil.example/x.js"></script>'
+            '<html><head><link rel="stylesheet" href="//evil.example/a.css"><style>.a{color:#2563eb;}</style></head>'
+            '<body><button class="btn-primary" ONCLICK="x()">1</button><button class="btn-primary">2</button>'
+            '<script src="//evil.example/x.js"></script>'
             '<script>el.innerHTML = "bad";</script></body></html>'
         )
         issues = validate_repo.check_html_static_security(hostile_html, "hostile.html")
-        self.assertGreaterEqual(len(issues), 5)
+        self.assertGreaterEqual(len(issues), 6)
+        self.assertTrue(any("inline event handler" in x for x in issues))
+        self.assertTrue(any("external http(s) <script src>" in x for x in issues))
+        self.assertTrue(any("external http(s) <link>" in x for x in issues))
 
 
 if __name__ == "__main__":

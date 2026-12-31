@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 from pathlib import Path
 from typing import Any, Sequence
@@ -126,11 +127,23 @@ def _extract_flag_value(cmd: Sequence[str], short_flag: str, long_flag: str) -> 
     return None
 
 
+_CAPTURED_NOTE_RE = re.compile(r"\s*\[Captured opening excerpt[^\]]*\]\s*", re.IGNORECASE)
+_DEMO_SENT_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+
+
 def _text_to_segments(text: str) -> list[dict[str, Any]]:
-    chunks = [part.strip() for part in text.replace("\n", " ").split(". ") if part.strip()]
+    cleaned = _CAPTURED_NOTE_RE.sub(" ", str(text or "")).replace("\n", " ")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    chunks = [part.strip() for part in _DEMO_SENT_SPLIT_RE.split(cleaned) if part.strip()]
     if not chunks:
-        chunks = [text.strip()]
-    return [{"start": round(idx * 3.5, 1), "text": chunk if chunk.endswith((".", "?", "!")) else f"{chunk}."} for idx, chunk in enumerate(chunks)]
+        chunks = [cleaned] if cleaned else []
+    return [
+        {
+            "start": round(idx * 3.5, 1),
+            "text": chunk if chunk.endswith((".", "?", "!", "…")) else f"{chunk}.",
+        }
+        for idx, chunk in enumerate(chunks)
+    ]
 
 
 class OfflineDemoRunner:
@@ -623,6 +636,8 @@ class OfflineDemoRunner:
 def _reset_sqlite_files(db_path: Path) -> None:
     for suffix in ("", "-wal", "-shm"):
         candidate = Path(f"{db_path}{suffix}")
+        if candidate.is_dir():
+            raise ValueError(f"Expected SQLite cache file, found directory: {candidate.name}")
         try:
             if candidate.exists():
                 candidate.unlink()
