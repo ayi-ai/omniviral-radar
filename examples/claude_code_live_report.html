@@ -220,6 +220,32 @@
   }
   .metric-val.zero { color: var(--accent); }
   .metric-val.alert { color: var(--signal); }
+  .crest-cache-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+    font-size: 10.5px;
+    font-weight: 650;
+    letter-spacing: 0.08em;
+    color: var(--ink-3);
+    line-height: 1.45;
+    min-width: 0;
+  }
+  .cache-note-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    flex-shrink: 0;
+    margin-top: 4.5px;
+  }
+  .cache-note-text {
+    min-width: 0;
+    flex: 1;
+    overflow-wrap: anywhere;
+  }
 
   /* Buttons & Segmented Controls */
   .btn-primary {
@@ -541,6 +567,44 @@
     padding: 1px 7px;
     max-width: 100%;
     overflow-wrap: anywhere;
+  }
+  .trend-chip, .delta-chip {
+    display: inline-flex;
+    align-items: center;
+    font-size: 10.5px;
+    font-weight: 700;
+    line-height: 1.35;
+    padding: 2px 7px;
+    border-radius: 6px;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .trend-chip {
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .trend-chip.is-new {
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .trend-chip.is-updated {
+    color: var(--blue-truth);
+    background: var(--blue-truth-soft);
+  }
+  .trend-chip.is-cached {
+    color: var(--ink-2);
+    background: var(--bg-sunk);
+    border: 1px solid var(--line);
+  }
+  .delta-chip {
+    letter-spacing: 0.01em;
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .delta-chip.is-neg {
+    color: var(--ink-2);
+    background: var(--bg-sunk);
+    border: 1px solid var(--line);
   }
   .num-stat {
     font-size: 12px;
@@ -878,6 +942,10 @@
     padding: 2px 6px;
     border-radius: 6px;
   }
+  .audit-status.cache-hit {
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
   .audit-cost {
     color: var(--ink-2);
     font-weight: 700;
@@ -1065,6 +1133,7 @@
             <span class="metric-val num">2026-12-27 15:15 UTC</span>
           </div>
         </div>
+        
       </section>
     </header>
 
@@ -1367,7 +1436,7 @@
   </div>
 
   <div id="floating-toast" class="floating-toast" role="status" aria-live="polite" aria-atomic="true" hidden></div>
-  <script id="omniviral-data" type="application/json">{"schema_version":"1.2.0","topic":"Claude Code","mode":"viral","generated_at":"2026-12-27 15:15 UTC","billing_audit":{"mode_label":"ZERO-COST HARD LOCK ($0.00)","lock_label":"ZERO-COST LOCK","balance_before":"$5.00 USD","balance_after":"$5.00 USD","total_cost_usd":"$0.0000","total_calls":10,"cost_anomaly":false,"pro_enabled":false},"viral_hooks":[{"id":"hook-1","index":1,"platform":"TikTok","platform_key":"tiktok","title":"How to make viral 3D videos with Claude Code (@whatif.sim)","author":"@whatif.sim","views":2235748,"likes":165197,"duration_sec":63,"duration_str":"63s","url":"https://www.tiktok.com/@whatif.sim/video/7701790220236131597","opening_transcript":"Uh, Claude, my last video got 6 views. 6. This one got 2.6 million. Wait, you made that? That one and 55 more. Almost 35 million views. Okay, nobody ever shows how. Show me step one...","core_skeleton":"6 views vs 2.6M views (55 more clips, ~35M total views) -\u003e Conversational friction ('nobody ever shows how') -\u003e Direct step-one 3D workflow reveal","full_transcript":"Uh, Claude, my last video got 6 views. 6. This one got 2.6 million. Wait, you made that? That one and 55 more. Almost 35 million views. Okay, nobody ever shows how. Show me step one...\n\n[Captured opening excerpt from 2026-12-27 run 01MAW124GE3B19S6X6Q7Q5PDXD; live /viral sweeps extract up to 4,000 chars]","hook_type":"numeric_contrast","hook_mechanism":"0–5秒极端数字悬殊对比（6 播放 vs 260 万播放）+ 对话体逼问第一步","run_id":"01MAW124GE3B19S6X6Q7Q5PDXD"},{"id":"hook-2","index":2,"platform":"YouTube","platform_key":"youtube","title":"CLAUDE CODE ADVANCED FULL COURSE (3 HOURS)","author":"Nick Saraev","views":650509,"likes":9732,"duration_sec":11903,"duration_str":"3h 18m","url":"https://www.youtube.com/watch?v=UPtmKh1vMN8","opening_transcript":"Hey, this is the definitive Claude Code course for advanced users. I use Claude Code and AI agents in my own business everyday to generate over $4 million a year in profit... Assuming you're still here, no fluff, here's what we're going to cover: CLAUDE.md optimization, agent harnesses, and agent teams.","core_skeleton":"$4M/yr real business proof -\u003e Zero-fluff retention gate -\u003e 3-layer syllabus: CLAUDE.md optimization, agent harnesses, and agent teams","full_transcript":"Hey, this is the definitive Claude Code course for advanced users. I use Claude Code and AI agents in my own business everyday to generate over $4 million a year in profit... Assuming you're still here, no fluff, here's what we're going to cover: CLAUDE.md optimization, agent harnesses, and agent teams.\n\n[Captured opening excerpt from 2026-12-27 run 01MAW10QZ1R5CGMPEP97MFJVKT; live /viral sweeps extract up to 4,000 chars]","hook_type":"outcome_proof","hook_mechanism":"3小时重度长课秒抽逐字稿：真金白银战绩立威 + 零废话亮出三层硬核目录（CLAUDE.md / Harness / 多Agent并发）","run_id":"01MAW10QZ1R5CGMPEP97MFJVKT"}],"pain_points":[{"id":"pain-1","index":1,"platform":"Reddit","platform_key":"reddit","subreddit":"r/ClaudeAI","pain_category":"Token \u0026 Context Bloat","title":"I went through 8 weeks of my Claude Code logs. 97.6% of the tokens were Claude re-reading the chat. 0.36% were it writing.","excerpt":"There are days when I'm just sitting there waiting for Claude to reply. It used to be so fast, now it gets slow. 97.6% of token consumption went into re-reading conversation history instead of writing code.","score":236,"comments":75,"url":"https://www.reddit.com/r/ClaudeAI/comments/1yla5gi/","run_id":"01MAW1567W6QG6WDR3KC24GPM9"},{"id":"pain-2","index":2,"platform":"Reddit","platform_key":"reddit","subreddit":"r/ClaudeAI","pain_category":"Agent Workflow \u0026 Craft","title":"Claude is helping me build a game. Sharing my workflow.","excerpt":"Building a turn-based tactical game with Blender + custom engine: 1) Give strict art direction mood; 2) Iterate Blender output before importing; 3) Match Cycles lighting in realtime shaders.","score":5152,"comments":614,"url":"https://www.reddit.com/r/ClaudeAI/comments/1ydhog9/claude_is_helping_me_build_a_game_sharing_my/","run_id":"01MAW12ZXBG293SNF0D9JBCKBN"},{"id":"pain-3","index":3,"platform":"Reddit","platform_key":"reddit","subreddit":"r/mcp","pain_category":"MCP \u0026 Tool Overhead","title":"How do you stop Claude Code from burning 30k tokens on MCP tool definitions?","excerpt":"Connected 6 MCP servers to Claude Code last week and watched ~30k tokens vanish before my first prompt even ran. Worse, Claude started picking the wrong tools.","score":24,"comments":37,"url":"https://www.reddit.com/r/mcp/comments/1ycocwk/","run_id":"01MAW1567W6QG6WDR3KC24GPM9"}],"truth_matrix":null,"opportunities":null,"drafts":{"x_post":"很多人用 Claude Code 越跑越慢、额度烧得飞快，一直以为是模型变笨了。\n\n刚扒完 Reddit 老哥对 8 周日志的硬核解剖：高达 97.6% 的 Token 全花在反复重读旧聊天记录，真正花在写代码上的只有 0.36%，接 6 个 MCP 还没开口就先蒸发 3 万 Token。\n\n结合海外 65 万播 3 小时进阶大课的逐字稿，立省 80% 额度的 3 条硬纪律：\n→ 单任务完结立刻开新会话，别拿一个长窗口聊三天\n→ 只挂当前目录必用的 MCP，按需懒加载工具定义\n→ 把高频踩坑写进薄索引 CLAUDE.md，让 Agent 先定验收标准再动代码","xiaohongshu":"【封面大字】扒完 8 周运行日志才发现：97.6% 的 Claude 额度都被你这样白烧了！\n\n【首屏正文】难怪你的 AI 越聊越卡！海外开发者统计了整整 8 周日志：真正写代码只占 0.36%，剩下 97.6% 全在重复读废话历史，乱挂 6 个 MCP 开局先扣 3 万 Token。照这 3 步改配置，速度直接拉满：","douyin_3s":"【0-3秒口播钩子】上一条视频只有 6 个播放，换了这套 Claude Code 3D 代码流直接爆了 223 万！我让 AI 免费啃完原片逐字稿和 3 小时英文大课，把最核心的零废片流程拆成了三步。"},"runs_ledger":[{"endpoint":"sft /free/youtube/search","runId":"01MAW107YZ7B8EAZAP537HKFB1","cost":"$0.0000","status":"COMPLETED","cost_anomaly":false},{"endpoint":"sft /free/youtube/transcript","runId":"01MAW10QZ1R5CGMPEP97MFJVKT","cost":"$0.0000","status":"COMPLETED","cost_anomaly":false},{"endpoint":"sft /free/youtube/comments","runId":"01MAW117S5ATSQEHG3EWN70P60","cost":"$0.0000","status":"COMPLETED","cost_anomaly":false},{"endpoint":"sft /free/tiktok/search","runId":"01MAW11MG26NE4E37HB9A9QKGD","cost":"$0.0000","status":"COMPLETED","cost_anomaly":false},{"endpoint":"sft /free/tiktok/transcript","runId":"01MAW124GE3B19S6X6Q7Q5PDXD","cost":"$0.0000","status":"COMPLETED","cost_anomaly":false},{"endpoint":"sft /free/tiktok/comments","runId":"01MAW12KG84NJNFFDXM9KQ4M01","cost":"$0.0000","status":"COMPLETED","cost_anomaly":false},{"endpoint":"sft /free/reddit/search","runId":"01MAW12ZXBG293SNF0D9JBCKBN","cost":"$0.0000","status":"COMPLETED","cost_anomaly":false},{"endpoint":"sft /free/reddit/comments","runId":"01MAW135R143MW0ZWP013BBANW","cost":"$0.0000","status":"COMPLETED","cost_anomaly":false},{"endpoint":"sft /free/reddit/search","runId":"01MAW1567W6QG6WDR3KC24GPM9","cost":"$0.0000","status":"COMPLETED","cost_anomaly":false},{"endpoint":"sft /free/reddit/search","runId":"01MAW0D3ZVSXVG59G2KCEG112F","cost":"$0.0000","status":"COMPLETED","cost_anomaly":false}],"warnings":[],"failures":[]}</script>
+  <script id="omniviral-data" type="application/json">{"schema_version":"1.2.0","topic":"Claude Code","mode":"viral","generated_at":"2026-12-27 15:15 UTC","billing_audit":{"mode_label":"ZERO-COST HARD LOCK ($0.00)","lock_label":"ZERO-COST LOCK","balance_before":"$5.00 USD","balance_after":"$5.00 USD","total_cost_usd":"$0.0000","total_calls":10,"cost_anomaly":false,"pro_enabled":false},"cache_summary":null,"viral_hooks":[{"id":"hook-1","index":1,"platform":"TikTok","platform_key":"tiktok","title":"How to make viral 3D videos with Claude Code (@whatif.sim)","author":"@whatif.sim","views":2235748,"likes":165197,"duration_sec":63,"duration_str":"63s","url":"https://www.tiktok.com/@whatif.sim/video/7701790220236131597","opening_transcript":"Uh, Claude, my last video got 6 views. 6. This one got 2.6 million. Wait, you made that? That one and 55 more. Almost 35 million views. Okay, nobody ever shows how. Show me step one...","core_skeleton":"6 views vs 2.6M views (55 more clips, ~35M total views) -\u003e Conversational friction ('nobody ever shows how') -\u003e Direct step-one 3D workflow reveal","full_transcript":"Uh, Claude, my last video got 6 views. 6. This one got 2.6 million. Wait, you made that? That one and 55 more. Almost 35 million views. Okay, nobody ever shows how. Show me step one...\n\n[Captured opening excerpt from 2026-12-27 run 01MAW124GE3B19S6X6Q7Q5PDXD; live /viral sweeps extract up to 4,000 chars]","hook_type":"numeric_contrast","hook_mechanism":"0–5秒极端数字悬殊对比（6 播放 vs 260 万播放）+ 对话体逼问第一步","run_id":"01MAW124GE3B19S6X6Q7Q5PDXD","canonical_id":"","dedup_status":"","seen_count":1,"cache_hit":false,"views_delta":0,"likes_delta":0},{"id":"hook-2","index":2,"platform":"YouTube","platform_key":"youtube","title":"CLAUDE CODE ADVANCED FULL COURSE (3 HOURS)","author":"Nick Saraev","views":650509,"likes":9732,"duration_sec":11903,"duration_str":"3h 18m","url":"https://www.youtube.com/watch?v=UPtmKh1vMN8","opening_transcript":"Hey, this is the definitive Claude Code course for advanced users. I use Claude Code and AI agents in my own business everyday to generate over $4 million a year in profit... Assuming you're still here, no fluff, here's what we're going to cover: CLAUDE.md optimization, agent harnesses, and agent teams.","core_skeleton":"$4M/yr real business proof -\u003e Zero-fluff retention gate -\u003e 3-layer syllabus: CLAUDE.md optimization, agent harnesses, and agent teams","full_transcript":"Hey, this is the definitive Claude Code course for advanced users. I use Claude Code and AI agents in my own business everyday to generate over $4 million a year in profit... Assuming you're still here, no fluff, here's what we're going to cover: CLAUDE.md optimization, agent harnesses, and agent teams.\n\n[Captured opening excerpt from 2026-12-27 run 01MAW10QZ1R5CGMPEP97MFJVKT; live /viral sweeps extract up to 4,000 chars]","hook_type":"outcome_proof","hook_mechanism":"3小时重度长课秒抽逐字稿：真金白银战绩立威 + 零废话亮出三层硬核目录（CLAUDE.md / Harness / 多Agent并发）","run_id":"01MAW10QZ1R5CGMPEP97MFJVKT","canonical_id":"","dedup_status":"","seen_count":1,"cache_hit":false,"views_delta":0,"likes_delta":0}],"pain_points":[{"id":"pain-1","index":1,"platform":"Reddit","platform_key":"reddit","subreddit":"r/ClaudeAI","pain_category":"Token \u0026 Context Bloat","title":"I went through 8 weeks of my Claude Code logs. 97.6% of the tokens were Claude re-reading the chat. 0.36% were it writing.","excerpt":"There are days when I'm just sitting there waiting for Claude to reply. It used to be so fast, now it gets slow. 97.6% of token consumption went into re-reading conversation history instead of writing code.","score":236,"comments":75,"url":"https://www.reddit.com/r/ClaudeAI/comments/1yla5gi/","run_id":"01MAW1567W6QG6WDR3KC24GPM9","canonical_id":"","dedup_status":"","seen_count":1,"cache_hit":false,"score_delta":0,"comments_delta":0},{"id":"pain-2","index":2,"platform":"Reddit","platform_key":"reddit","subreddit":"r/ClaudeAI","pain_category":"Agent Workflow \u0026 Craft","title":"Claude is helping me build a game. Sharing my workflow.","excerpt":"Building a turn-based tactical game with Blender + custom engine: 1) Give strict art direction mood; 2) Iterate Blender output before importing; 3) Match Cycles lighting in realtime shaders.","score":5152,"comments":614,"url":"https://www.reddit.com/r/ClaudeAI/comments/1ydhog9/claude_is_helping_me_build_a_game_sharing_my/","run_id":"01MAW12ZXBG293SNF0D9JBCKBN","canonical_id":"","dedup_status":"","seen_count":1,"cache_hit":false,"score_delta":0,"comments_delta":0},{"id":"pain-3","index":3,"platform":"Reddit","platform_key":"reddit","subreddit":"r/mcp","pain_category":"MCP \u0026 Tool Overhead","title":"How do you stop Claude Code from burning 30k tokens on MCP tool definitions?","excerpt":"Connected 6 MCP servers to Claude Code last week and watched ~30k tokens vanish before my first prompt even ran. Worse, Claude started picking the wrong tools.","score":24,"comments":37,"url":"https://www.reddit.com/r/mcp/comments/1ycocwk/","run_id":"01MAW1567W6QG6WDR3KC24GPM9","canonical_id":"","dedup_status":"","seen_count":1,"cache_hit":false,"score_delta":0,"comments_delta":0}],"truth_matrix":null,"opportunities":null,"drafts":{"x_post":"很多人用 Claude Code 越跑越慢、额度烧得飞快，一直以为是模型变笨了。\n\n刚扒完 Reddit 老哥对 8 周日志的硬核解剖：高达 97.6% 的 Token 全花在反复重读旧聊天记录，真正花在写代码上的只有 0.36%，接 6 个 MCP 还没开口就先蒸发 3 万 Token。\n\n结合海外 65 万播 3 小时进阶大课的逐字稿，立省 80% 额度的 3 条硬纪律：\n→ 单任务完结立刻开新会话，别拿一个长窗口聊三天\n→ 只挂当前目录必用的 MCP，按需懒加载工具定义\n→ 把高频踩坑写进薄索引 CLAUDE.md，让 Agent 先定验收标准再动代码","xiaohongshu":"【封面大字】扒完 8 周运行日志才发现：97.6% 的 Claude 额度都被你这样白烧了！\n\n【首屏正文】难怪你的 AI 越聊越卡！海外开发者统计了整整 8 周日志：真正写代码只占 0.36%，剩下 97.6% 全在重复读废话历史，乱挂 6 个 MCP 开局先扣 3 万 Token。照这 3 步改配置，速度直接拉满：","douyin_3s":"【0-3秒口播钩子】上一条视频只有 6 个播放，换了这套 Claude Code 3D 代码流直接爆了 223 万！我让 AI 免费啃完原片逐字稿和 3 小时英文大课，把最核心的零废片流程拆成了三步。"},"runs_ledger":[{"endpoint":"sft /free/youtube/search","runId":"01MAW107YZ7B8EAZAP537HKFB1","cost":"$0.0000","status":"COMPLETED","cache_hit":false,"cost_anomaly":false},{"endpoint":"sft /free/youtube/transcript","runId":"01MAW10QZ1R5CGMPEP97MFJVKT","cost":"$0.0000","status":"COMPLETED","cache_hit":false,"cost_anomaly":false},{"endpoint":"sft /free/youtube/comments","runId":"01MAW117S5ATSQEHG3EWN70P60","cost":"$0.0000","status":"COMPLETED","cache_hit":false,"cost_anomaly":false},{"endpoint":"sft /free/tiktok/search","runId":"01MAW11MG26NE4E37HB9A9QKGD","cost":"$0.0000","status":"COMPLETED","cache_hit":false,"cost_anomaly":false},{"endpoint":"sft /free/tiktok/transcript","runId":"01MAW124GE3B19S6X6Q7Q5PDXD","cost":"$0.0000","status":"COMPLETED","cache_hit":false,"cost_anomaly":false},{"endpoint":"sft /free/tiktok/comments","runId":"01MAW12KG84NJNFFDXM9KQ4M01","cost":"$0.0000","status":"COMPLETED","cache_hit":false,"cost_anomaly":false},{"endpoint":"sft /free/reddit/search","runId":"01MAW12ZXBG293SNF0D9JBCKBN","cost":"$0.0000","status":"COMPLETED","cache_hit":false,"cost_anomaly":false},{"endpoint":"sft /free/reddit/comments","runId":"01MAW135R143MW0ZWP013BBANW","cost":"$0.0000","status":"COMPLETED","cache_hit":false,"cost_anomaly":false},{"endpoint":"sft /free/reddit/search","runId":"01MAW1567W6QG6WDR3KC24GPM9","cost":"$0.0000","status":"COMPLETED","cache_hit":false,"cost_anomaly":false},{"endpoint":"sft /free/reddit/search","runId":"01MAW0D3ZVSXVG59G2KCEG112F","cost":"$0.0000","status":"COMPLETED","cache_hit":false,"cost_anomaly":false}],"warnings":[],"failures":[]}</script>
   <script>
   (function () {
     'use strict';
@@ -1398,6 +1467,7 @@
       mode: 'viral',
       generated_at: '',
       billing_audit: {},
+      cache_summary: null,
       viral_hooks: [],
       pain_points: [],
       truth_matrix: null,
@@ -1446,6 +1516,60 @@
       var v = Number(n);
       if (!isFinite(v) || v < 0) v = 0;
       return Math.floor(v).toLocaleString('en-US');
+    }
+
+    function formatSignedDelta(delta, unit) {
+      var v = Number(delta);
+      if (!isFinite(v) || v === 0) return '';
+      var mag = Math.floor(Math.abs(v));
+      if (mag === 0) return '';
+      var sign = v > 0 ? '+' : '-';
+      return sign + mag.toLocaleString('en-US') + ' ' + unit;
+    }
+
+    function appendTrendBadges(container, item, primaryKey, primaryUnit, secondaryKey, secondaryUnit) {
+      var st = typeof item.dedup_status === 'string' ? item.dedup_status : '';
+      var seen = Number(item.seen_count);
+      if (!isFinite(seen) || seen < 1) seen = 1;
+      seen = Math.floor(seen);
+
+      if (st === 'new') {
+        container.appendChild(el('span', 'trend-chip is-new num', 'NEW'));
+      } else if (st === 'updated') {
+        var uLbl = seen > 1 ? ('UPDATED · ' + formatNum(seen) + '×') : 'UPDATED';
+        container.appendChild(el('span', 'trend-chip is-updated num', uLbl));
+      } else if (st === 'cached') {
+        var cLbl = seen > 1 ? ('CACHED · ' + formatNum(seen) + '×') : 'CACHED';
+        container.appendChild(el('span', 'trend-chip is-cached num', cLbl));
+      }
+
+      var pRaw = Number(item[primaryKey]);
+      var pDelta = isFinite(pRaw) ? (pRaw < 0 ? Math.ceil(pRaw) : Math.floor(pRaw)) : 0;
+      var sRaw = secondaryKey ? Number(item[secondaryKey]) : 0;
+      var sDelta = isFinite(sRaw) ? (sRaw < 0 ? Math.ceil(sRaw) : Math.floor(sRaw)) : 0;
+
+      var dVal = 0;
+      var dUnit = '';
+      if (pDelta !== 0) {
+        dVal = pDelta;
+        dUnit = primaryUnit;
+      } else if (sDelta !== 0 && secondaryUnit) {
+        dVal = sDelta;
+        dUnit = secondaryUnit;
+      }
+
+      if (dVal !== 0) {
+        var dCls = dVal > 0 ? 'delta-chip num' : 'delta-chip is-neg num';
+        var dText = formatSignedDelta(dVal, dUnit);
+        if (dText) {
+          var dNode = el('span', dCls, dText);
+          if (pDelta !== 0 && sDelta !== 0 && secondaryUnit) {
+            var secText = formatSignedDelta(sDelta, secondaryUnit);
+            if (secText) dNode.setAttribute('title', dText + ' · ' + secText);
+          }
+          container.appendChild(dNode);
+        }
+      }
     }
 
     function pad2(n) {
@@ -1540,6 +1664,15 @@
       lines.push('- **Net Cost**: ' + (audit.total_cost_usd || '$0.0000') + ' (' + String(audit.total_calls || 0) + ' calls)');
       lines.push('- **Wallet Audit**: ' + (audit.balance_before || '$5.00 USD') + ' -> ' + (audit.balance_after || '$5.00 USD'));
       if (MODEL.generated_at) lines.push('- **Generated**: ' + MODEL.generated_at);
+      if (MODEL.cache_summary && MODEL.cache_summary.enabled) {
+        var cs = MODEL.cache_summary;
+        var csParts = [];
+        if (cs.run_number > 0) csParts.push('Run #' + formatNum(cs.run_number));
+        csParts.push(formatNum(cs.api_calls_saved) + ' API ' + (cs.api_calls_saved === 1 ? 'call' : 'calls') + ' saved');
+        csParts.push(formatNum(cs.new_items) + ' new / ' + formatNum(cs.updated_items) + ' updated / ' + formatNum(cs.cached_items) + ' cached');
+        if (cs.db_name) csParts.push(cs.db_name);
+        lines.push('- **SQLite Cache**: ' + csParts.join(' · '));
+      }
       lines.push('');
 
       if (MODEL.truth_matrix) {
@@ -1572,8 +1705,18 @@
         lines.push('## Spoken Viral Hooks ($0.00)');
         for (var h = 0; h < hooks.length; h++) {
           var hk = hooks[h];
+          var hkTrend = [];
+          if (hk.dedup_status) {
+            var hkSt = hk.dedup_status.toUpperCase();
+            if (hk.dedup_status !== 'new' && hk.seen_count > 1) hkSt += ' ' + formatNum(hk.seen_count) + '×';
+            hkTrend.push(hkSt);
+          }
+          if (hk.views_delta) hkTrend.push(formatSignedDelta(hk.views_delta, 'views'));
+          if (hk.likes_delta) hkTrend.push(formatSignedDelta(hk.likes_delta, 'likes'));
+          var hkStats = formatNum(hk.views) + ' views · ' + formatNum(hk.likes) + ' likes · ' + (hk.duration_str || '0s');
+          if (hkTrend.length > 0) hkStats += ' [' + hkTrend.join(' · ') + ']';
           lines.push('### ' + String(h + 1) + '. [' + hk.platform + ' · ' + hk.hook_type + '] ' + hk.title);
-          lines.push('- Stats: ' + formatNum(hk.views) + ' views · ' + formatNum(hk.likes) + ' likes · ' + (hk.duration_str || '0s'));
+          lines.push('- Stats: ' + hkStats);
           lines.push('- Source: ' + safeHttpUrl(hk.url));
           lines.push('- Opening Transcript: "' + (hk.opening_transcript || '') + '"');
           if (hk.core_skeleton) lines.push('- Core Skeleton: ' + hk.core_skeleton);
@@ -1587,7 +1730,16 @@
         lines.push('## Verified Reddit Pain Points ($0.00)');
         for (var p = 0; p < pains.length; p++) {
           var pn = pains[p];
-          lines.push('- [' + pn.subreddit + ' · ' + pn.pain_category + '] **' + pn.title + '** (' + formatNum(pn.score) + ' upvotes, ' + formatNum(pn.comments) + ' comments)');
+          var pnTrend = [];
+          if (pn.dedup_status) {
+            var pnSt = pn.dedup_status.toUpperCase();
+            if (pn.dedup_status !== 'new' && pn.seen_count > 1) pnSt += ' ' + formatNum(pn.seen_count) + '×';
+            pnTrend.push(pnSt);
+          }
+          if (pn.score_delta) pnTrend.push(formatSignedDelta(pn.score_delta, 'upvotes'));
+          if (pn.comments_delta) pnTrend.push(formatSignedDelta(pn.comments_delta, 'comments'));
+          var pnSuffix = pnTrend.length > 0 ? ' [' + pnTrend.join(' · ') + ']' : '';
+          lines.push('- [' + pn.subreddit + ' · ' + pn.pain_category + '] **' + pn.title + '** (' + formatNum(pn.score) + ' upvotes, ' + formatNum(pn.comments) + ' comments)' + pnSuffix);
           if (pn.excerpt) lines.push('  - ' + pn.excerpt);
           lines.push('  - Source: ' + safeHttpUrl(pn.url));
         }
@@ -1619,7 +1771,8 @@
       if (state.hookType !== 'all' && h.hook_type !== state.hookType) return false;
       return matchesQuery([
         h.platform, h.title, h.author, h.opening_transcript, h.core_skeleton,
-        h.full_transcript, h.hook_type, h.hook_mechanism, h.run_id
+        h.full_transcript, h.hook_type, h.hook_mechanism, h.run_id,
+        h.dedup_status, h.canonical_id
       ], state.query);
     }
 
@@ -1629,7 +1782,8 @@
       if (state.category !== 'all' && p.pain_category !== state.category) return false;
       if (state.subreddit !== 'all' && p.subreddit !== state.subreddit) return false;
       return matchesQuery([
-        p.subreddit, p.pain_category, p.title, p.excerpt, p.run_id
+        p.subreddit, p.pain_category, p.title, p.excerpt, p.run_id,
+        p.dedup_status, p.canonical_id
       ], state.query);
     }
 
@@ -1663,6 +1817,7 @@
       card.setAttribute('data-signal-type', 'hook');
       card.setAttribute('data-platform', h.platform_key || '');
       card.setAttribute('data-hook-type', h.hook_type || '');
+      if (h.dedup_status) card.setAttribute('data-dedup-status', h.dedup_status);
 
       var meta = el('div', 'row-meta');
       var metaLeft = el('div', 'meta-left');
@@ -1671,6 +1826,7 @@
       tag.appendChild(el('span', 'num', '#' + pad2(h.index || (idx + 1))));
       metaLeft.appendChild(tag);
       metaLeft.appendChild(el('span', 'meta-pill num', h.hook_type || 'direct_value'));
+      appendTrendBadges(metaLeft, h, 'views_delta', 'views', 'likes_delta', 'likes');
       meta.appendChild(metaLeft);
 
       var stats = formatNum(h.views) + ' views · ' + formatNum(h.likes) + ' likes · ' + (h.duration_str || '0s');
@@ -1744,11 +1900,13 @@
       card.setAttribute('data-platform', 'reddit');
       card.setAttribute('data-subreddit', p.subreddit || '');
       card.setAttribute('data-category', p.pain_category || '');
+      if (p.dedup_status) card.setAttribute('data-dedup-status', p.dedup_status);
 
       var meta = el('div', 'row-meta');
       var metaLeft = el('div', 'meta-left');
       metaLeft.appendChild(el('span', 'eyebrow-tag', p.subreddit || 'r/AI'));
       metaLeft.appendChild(el('span', 'meta-pill', p.pain_category || 'Community Friction'));
+      appendTrendBadges(metaLeft, p, 'score_delta', 'upvotes', 'comments_delta', 'comments');
       meta.appendChild(metaLeft);
       meta.appendChild(el('span', 'num-stat num', formatNum(p.score) + ' upvotes · ' + formatNum(p.comments) + ' comments'));
       card.appendChild(meta);
